@@ -1,0 +1,24 @@
+# Binaries
+/bin/
+/tmp/
+*.exe
+*.out
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Air hot-reload
+tmp/
+build-errors.log
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Go
+*.test
+coverage.out
+coverage.html
