@@ -39,8 +39,8 @@ migrate-up: ## Apply all up migrations (requires migrate CLI)
 migrate-down: ## Roll back one migration (requires migrate CLI)
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" down 1
 
-swag: ## Generate Swagger docs into ./docs (requires swag)
-	swag init -g cmd/api/main.go -o docs
+swag: ## Generate Swagger docs into ./internal/docs (requires swag)
+	swag init -g cmd/api/main.go -o internal/docs --parseDependency --parseInternal
 
 docker-up: ## Start local Postgres + Redis (if docker-compose.yml is added)
 	docker compose up -d
