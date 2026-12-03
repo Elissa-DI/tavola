@@ -59,6 +59,33 @@ func (r *SessionRepo) RevokeAllForUser(ctx context.Context, userID uuid.UUID) er
 	return err
 }
 
+func (r *SessionRepo) RevokeAllForUserExcept(ctx context.Context, userID, keepID uuid.UUID) error {
+	_, err := r.q(ctx).Exec(ctx,
+		`UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND id<>$2 AND revoked_at IS NULL`,
+		userID, keepID)
+	return err
+}
+
+func (r *SessionRepo) ListByUser(ctx context.Context, userID uuid.UUID) ([]domain.Session, error) {
+	rows, err := r.q(ctx).Query(ctx, `
+		SELECT id, user_id, venue_id, refresh_token_hash, user_agent, ip, expires_at, revoked_at, created_at
+		FROM sessions WHERE user_id=$1 ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Session{}
+	for rows.Next() {
+		var s domain.Session
+		if err := rows.Scan(&s.ID, &s.UserID, &s.VenueID, &s.RefreshTokenHash, &s.UserAgent,
+			&s.IP, &s.ExpiresAt, &s.RevokedAt, &s.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 func (r *SessionRepo) IsActive(ctx context.Context, id uuid.UUID) (bool, error) {
 	var active bool
 	err := r.q(ctx).QueryRow(ctx,

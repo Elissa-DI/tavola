@@ -16,39 +16,78 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 
 	// 2. Infrastructure endpoints (outside auth).
 	router.GET("/health", h.Health.Check)
-	// Swagger is wired once docs are generated (`make swag`):
-	//   router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	// Swagger UI (generated with `make swag`). Served only when docs are present.
+	registerSwagger(router)
 
 	// When the database is disabled the feature handlers are nil; only /health
-	// is served. This keeps the API bootable standalone.
+	// (and swagger, if generated) is served. This keeps the API bootable standalone.
 	if h.Auth == nil {
 		return
 	}
 
-	// 3. Versioned API.
 	v1 := router.Group("/api/v1")
+
+	// --- Platform super-admin (Tavola staff) ---
+	platform := v1.Group("/platform")
 	{
-		// Public: onboarding + token endpoints. Login/register get rate limits
-		// once Redis is enabled.
-		auth := v1.Group("/auth")
+		platform.POST("/auth/login", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Platform.Login)
+		platform.POST("/auth/refresh", h.Platform.Refresh)
+
+		psec := platform.Group("")
+		psec.Use(middleware.PlatformAuth(cfg, deps.PlatformSessions))
 		{
-			auth.POST("/register", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.Register)
-			auth.POST("/login", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.Login)
-			auth.POST("/refresh", h.Auth.Refresh)
+			// Always reachable so a bootstrapped admin can resolve a temp password.
+			psec.POST("/auth/logout", h.Platform.Logout)
+			psec.POST("/auth/change-password", h.Platform.ChangePassword)
+
+			pg := psec.Group("")
+			pg.Use(middleware.RequirePasswordChanged())
+			{
+				pg.POST("/venues", h.Platform.CreateVenue)
+				pg.GET("/venues", h.Platform.ListVenues)
+				pg.PATCH("/venues/:id/status", h.Platform.SetVenueStatus)
+			}
 		}
+	}
 
-		// Authenticated: JWT + server-side session revocation.
-		secured := v1.Group("")
-		middleware.SecureGroup(secured, cfg, sm)
+	// --- Venue auth (public) ---
+	auth := v1.Group("/auth")
+	{
+		auth.POST("/login", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.Login)
+		auth.POST("/refresh", h.Auth.Refresh)
+		auth.POST("/forgot-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.ForgotPassword)
+		auth.POST("/reset-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.ResetPassword)
+	}
+
+	// --- Venue authenticated (JWT + session revocation) ---
+	secured := v1.Group("")
+	middleware.SecureGroup(secured, cfg, sm)
+	{
+		// Reachable even while a temporary password is unchanged, so the user has
+		// a path to resolve it.
+		secured.POST("/auth/logout", h.Auth.Logout)
+		secured.GET("/auth/me", h.Auth.Me)
+		secured.POST("/auth/change-password", h.Auth.ChangePassword)
+
+		// Everything else requires the temporary password to be changed first.
+		gated := secured.Group("")
+		gated.Use(middleware.RequirePasswordChanged())
 		{
-			secured.POST("/auth/logout", h.Auth.Logout)
-			secured.GET("/auth/me", h.Auth.Me)
+			gated.GET("/me/notifications", h.Notifications.Feed)
+			gated.POST("/me/notifications/:id/read", h.Notifications.MarkRead)
 
-			secured.GET("/me/notifications", h.Notifications.Feed)
-			secured.POST("/me/notifications/:id/read", h.Notifications.MarkRead)
+			gated.GET("/account/sessions", h.Account.ListSessions)
+			gated.DELETE("/account/sessions", h.Account.RevokeOtherSessions)
+			gated.DELETE("/account/sessions/:id", h.Account.RevokeSession)
+			gated.DELETE("/account", h.Account.DeleteAccount)
 
-			secured.GET("/roles", middleware.RequirePermission(domain.PermRolesView), h.Role.List)
-			secured.POST("/roles", middleware.RequirePermission(domain.PermRolesManage), h.Role.Create)
+			gated.GET("/roles", middleware.RequirePermission(domain.PermRolesView), h.Role.List)
+			gated.POST("/roles", middleware.RequirePermission(domain.PermRolesManage), h.Role.Create)
+
+			gated.GET("/users", middleware.RequirePermission(domain.PermUsersView), h.Users.ListStaff)
+			gated.POST("/users", middleware.RequirePermission(domain.PermUsersManage), h.Users.CreateStaff)
+			gated.PATCH("/users/:id/status", middleware.RequirePermission(domain.PermUsersManage), h.Users.SetStatus)
+			gated.DELETE("/users/:id", middleware.RequirePermission(domain.PermUsersManage), h.Users.Remove)
 		}
 	}
 }

@@ -1,6 +1,10 @@
 package domain
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // UserStatus is the lifecycle state of a staff user account.
 type UserStatus string
@@ -9,6 +13,7 @@ const (
 	UserActive   UserStatus = "active"
 	UserInvited  UserStatus = "invited"
 	UserDisabled UserStatus = "disabled"
+	UserDeleted  UserStatus = "deleted"
 )
 
 // User is a staff member of a single venue.
@@ -20,6 +25,18 @@ type User struct {
 	FirstName    string     `json:"first_name"`
 	LastName     string     `json:"last_name"`
 	Status       UserStatus `json:"status"`
+
+	// Credential lifecycle.
+	MustChangePassword bool       `json:"must_change_password"`
+	PasswordChangedAt  *time.Time `json:"password_changed_at,omitempty"`
+	FailedLoginCount   int        `json:"-"`
+	LockedUntil        *time.Time `json:"locked_until,omitempty"`
+	InvitedBy          *uuid.UUID `json:"invited_by,omitempty"`
+}
+
+// IsLocked reports whether the account is currently under a failed-login lock.
+func (u User) IsLocked() bool {
+	return u.LockedUntil != nil && time.Now().Before(*u.LockedUntil)
 }
 
 // Role is a named bundle of permissions, scoped to a venue.

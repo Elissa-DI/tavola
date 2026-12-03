@@ -14,6 +14,7 @@ import (
 	"context"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,11 +22,14 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/Elissa-DI/tavola/config"
+	"github.com/Elissa-DI/tavola/internal/captcha"
 	"github.com/Elissa-DI/tavola/internal/email"
 	"github.com/Elissa-DI/tavola/internal/handler"
 	"github.com/Elissa-DI/tavola/internal/middleware"
 	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository/postgres"
+	"github.com/Elissa-DI/tavola/internal/scheduler"
+	"github.com/Elissa-DI/tavola/internal/security"
 	"github.com/Elissa-DI/tavola/internal/seed"
 	"github.com/Elissa-DI/tavola/internal/server"
 	"github.com/Elissa-DI/tavola/internal/service"
@@ -94,6 +98,9 @@ func main() {
 		sessionRepo := postgres.NewSessionRepo(store)
 		auditRepo := postgres.NewAuditRepo(store)
 		notifRepo := postgres.NewNotificationRepo(store)
+		resetRepo := postgres.NewPasswordResetRepo(store)
+		platformAdminRepo := postgres.NewPlatformAdminRepo(store)
+		platformSessionRepo := postgres.NewPlatformSessionRepo(store)
 
 		// Seed the permission catalog (idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -107,21 +114,56 @@ func main() {
 		}
 		dispatcher := notification.NewDispatcher(emailSender, sms.NewLogSender(), notifRepo)
 
+		// Abuse protection: failed-attempt tracking + captcha verifier.
+		attempts := security.NewAttemptTracker(rdb, cfg.Auth.LockDuration)
+		var verifier captcha.Verifier = captcha.NewDevVerifier()
+		if cfg.Captcha.Enabled {
+			// A production provider (Turnstile/reCAPTCHA/hCaptcha) implements
+			// captcha.Verifier and is swapped in here. Until then the dev
+			// verifier is used and logs a warning so it is never silently trusted.
+			log.Warn().Str("provider", cfg.Captcha.Provider).Msg("captcha enabled but no provider wired yet — using dev verifier")
+		}
+
 		// Services.
 		jwtMgr := jwt.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL, cfg.JWT.RefreshTTL)
-		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, store, jwtMgr, cfg)
+		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, resetRepo, dispatcher, jwtMgr, cfg)
+		venueSvc := service.NewVenueService(venueRepo, userRepo, roleRepo, store)
+		userSvc := service.NewUserService(userRepo, roleRepo, store, dispatcher, cfg)
+		accountSvc := service.NewAccountService(userRepo, sessionRepo)
 		roleSvc := service.NewRoleService(roleRepo)
 		notifSvc := service.NewNotificationService(notifRepo, dispatcher)
 		auditSvc := service.NewAuditService(auditRepo)
+		platformAuthSvc := service.NewPlatformAuthService(platformAdminRepo, platformSessionRepo, jwtMgr, cfg)
+		reminderSvc := service.NewReminderService(userRepo, dispatcher, cfg)
+
+		// Bootstrap the first platform admin from config (idempotent, no-op if
+		// one already exists or no bootstrap password is set).
+		if err := platformAuthSvc.Bootstrap(ctx); err != nil {
+			log.Fatal().Err(err).Msg("platform admin bootstrap failed")
+		}
 
 		// Handlers.
-		h.Auth = handler.NewAuthHandler(authSvc)
+		h.Auth = handler.NewAuthHandler(authSvc, attempts, verifier, cfg.Auth.CaptchaAfter)
+		h.Platform = handler.NewPlatformHandler(platformAuthSvc, venueSvc)
 		h.Role = handler.NewRoleHandler(roleSvc)
+		h.Users = handler.NewUserHandler(userSvc)
+		h.Account = handler.NewAccountHandler(accountSvc)
 		h.Notifications = handler.NewNotificationHandler(notifSvc)
 
 		// Middleware deps that require the DB.
 		deps.Audit = auditSvc
 		deps.Sessions = sessionRepo
+		deps.PlatformSessions = platformSessionRepo
+
+		// Recurring jobs (stop on shutdown via ctx).
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "temp-password-reminders",
+			Interval: 24 * time.Hour,
+			Run: func(ctx context.Context) error {
+				_, err := reminderSvc.RunTempPasswordReminders(ctx)
+				return err
+			},
+		})
 	}
 
 	// 6. Router + middleware preset.

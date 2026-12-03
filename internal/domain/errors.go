@@ -17,6 +17,12 @@ var (
 	ErrTokenExpired  = errors.New("token expired")
 	ErrAccountLocked = errors.New("account locked")
 
+	// ErrMustChangePassword signals the credential is valid but a temporary
+	// password must be changed before the account can be used further.
+	ErrMustChangePassword = errors.New("password change required")
+	// ErrCaptchaRequired signals the client must solve a captcha and retry.
+	ErrCaptchaRequired = errors.New("captcha required")
+
 	// Tenancy & subscription
 	ErrTenantMismatch = errors.New("resource belongs to another tenant")
 	ErrSubscription   = errors.New("subscription required or expired")

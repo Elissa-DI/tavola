@@ -19,4 +19,8 @@ const (
 	UserPermsKey = "user_perms"
 	// RequestIDKey holds a per-request correlation id.
 	RequestIDKey = "request_id"
+	// MustChangeKey is true while the principal must change a temporary password.
+	MustChangeKey = "must_change_password"
+	// PlatformAdminIDKey holds the authenticated platform admin's UUID (string).
+	PlatformAdminIDKey = "platform_admin_id"
 )

@@ -28,6 +28,18 @@ func sessionID(c *gin.Context) (uuid.UUID, bool) {
 	return ctxUUID(c, middleware.SessionIDKey)
 }
 
+// platformAdminID returns the authenticated platform admin id from the context.
+func platformAdminID(c *gin.Context) (uuid.UUID, bool) {
+	return ctxUUID(c, middleware.PlatformAdminIDKey)
+}
+
+// deviceFingerprint reads the client-supplied device fingerprint header. The
+// frontend computes it (e.g. a stable hash of device/browser signals) and sends
+// it as X-Device-Fingerprint; it is combined with the IP for captcha gating.
+func deviceFingerprint(c *gin.Context) string {
+	return c.GetHeader("X-Device-Fingerprint")
+}
+
 func ctxUUID(c *gin.Context, key string) (uuid.UUID, bool) {
 	s := c.GetString(key)
 	if s == "" {
@@ -65,6 +77,10 @@ func respondError(c *gin.Context, err error) {
 		response.UnprocessableEntity(c, err.Error(), nil)
 	case errors.Is(err, domain.ErrInvalidCreds):
 		response.Unauthorized(c, "invalid credentials")
+	case errors.Is(err, domain.ErrAccountLocked):
+		response.TooManyRequests(c, "account temporarily locked due to repeated failed logins")
+	case errors.Is(err, domain.ErrMustChangePassword):
+		response.Forbidden(c, "password change required")
 	case errors.Is(err, domain.ErrUnauthorized), errors.Is(err, domain.ErrTokenExpired):
 		response.Unauthorized(c, "unauthorized")
 	case errors.Is(err, domain.ErrForbidden):

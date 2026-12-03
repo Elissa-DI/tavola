@@ -23,16 +23,65 @@ type VenueRepository interface {
 	Create(ctx context.Context, v *domain.Venue) error
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.Venue, error)
 	GetBySlug(ctx context.Context, slug string) (*domain.Venue, error)
+	List(ctx context.Context) ([]domain.Venue, error)
 	Update(ctx context.Context, v *domain.Venue) error
 }
 
-// UserRepository persists staff users. All reads are tenant-scoped by venue.
+// UserRepository persists staff users. All reads are tenant-scoped by venue,
+// except GetByIDUnscoped which is used by flows that only hold a user id (e.g.
+// password reset) and must still verify the venue afterwards.
 type UserRepository interface {
 	Create(ctx context.Context, u *domain.User) error
 	GetByID(ctx context.Context, venueID, id uuid.UUID) (*domain.User, error)
+	GetByIDUnscoped(ctx context.Context, id uuid.UUID) (*domain.User, error)
 	GetByEmail(ctx context.Context, venueID uuid.UUID, email string) (*domain.User, error)
 	ListByVenue(ctx context.Context, venueID uuid.UUID) ([]domain.User, error)
 	Update(ctx context.Context, u *domain.User) error
+
+	// SetPassword updates the hash, clears must_change_password, stamps
+	// password_changed_at, and resets the failed-login state in one statement.
+	SetPassword(ctx context.Context, id uuid.UUID, hash string, mustChange bool) error
+	// RecordLoginFailure increments the failed-login counter and returns the new value.
+	RecordLoginFailure(ctx context.Context, id uuid.UUID) (int, error)
+	// ResetLoginState zeroes the failed-login counter and clears any lock.
+	ResetLoginState(ctx context.Context, id uuid.UUID) error
+	// Lock sets locked_until for an account.
+	Lock(ctx context.Context, id uuid.UUID, until time.Time) error
+	// SoftDelete marks the account deleted and disabled (reversible step).
+	SoftDelete(ctx context.Context, venueID, id uuid.UUID) error
+	// StaleTempPasswords returns active users whose temporary password is still
+	// unchanged and whose account was created before the cutoff (reminder job).
+	StaleTempPasswords(ctx context.Context, createdBefore time.Time) ([]domain.User, error)
+}
+
+// PasswordResetRepository persists single-use password reset tokens (hashed).
+type PasswordResetRepository interface {
+	Create(ctx context.Context, t *domain.PasswordResetToken) error
+	GetByHash(ctx context.Context, tokenHash string) (*domain.PasswordResetToken, error)
+	MarkUsed(ctx context.Context, id uuid.UUID) error
+	DeleteForUser(ctx context.Context, userID uuid.UUID) error
+}
+
+// PlatformAdminRepository persists Tavola platform super-admins.
+type PlatformAdminRepository interface {
+	Create(ctx context.Context, a *domain.PlatformAdmin) error
+	GetByEmail(ctx context.Context, email string) (*domain.PlatformAdmin, error)
+	GetByID(ctx context.Context, id uuid.UUID) (*domain.PlatformAdmin, error)
+	CountActive(ctx context.Context) (int, error)
+	SetPassword(ctx context.Context, id uuid.UUID, hash string, mustChange bool) error
+	RecordLoginFailure(ctx context.Context, id uuid.UUID) (int, error)
+	ResetLoginState(ctx context.Context, id uuid.UUID) error
+	Lock(ctx context.Context, id uuid.UUID, until time.Time) error
+}
+
+// PlatformSessionRepository persists platform-admin refresh sessions.
+type PlatformSessionRepository interface {
+	Create(ctx context.Context, s *domain.PlatformSession) error
+	GetByID(ctx context.Context, id uuid.UUID) (*domain.PlatformSession, error)
+	Rotate(ctx context.Context, id uuid.UUID, newHash string, expiresAt time.Time) error
+	Revoke(ctx context.Context, id uuid.UUID) error
+	RevokeAllForAdmin(ctx context.Context, adminID uuid.UUID) error
+	IsActive(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
 // RoleRepository persists roles and their permission assignments.
@@ -61,6 +110,8 @@ type SessionRepository interface {
 	Rotate(ctx context.Context, id uuid.UUID, newHash string, expiresAt time.Time) error
 	Revoke(ctx context.Context, id uuid.UUID) error
 	RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
+	RevokeAllForUserExcept(ctx context.Context, userID, keepID uuid.UUID) error
+	ListByUser(ctx context.Context, userID uuid.UUID) ([]domain.Session, error)
 	IsActive(ctx context.Context, id uuid.UUID) (bool, error)
 }
 

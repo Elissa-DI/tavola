@@ -1,0 +1,679 @@
+basePath: /api/v1
+definitions:
+  github_com_Elissa-DI_tavola_pkg_response.Response:
+    properties:
+      data: {}
+      error: {}
+      message:
+        type: string
+      success:
+        type: boolean
+    type: object
+  internal_handler.changePasswordRequest:
+    properties:
+      current_password:
+        type: string
+      new_password:
+        maxLength: 200
+        minLength: 8
+        type: string
+    required:
+    - current_password
+    - new_password
+    type: object
+  internal_handler.createRoleRequest:
+    properties:
+      description:
+        maxLength: 200
+        type: string
+      name:
+        maxLength: 60
+        minLength: 2
+        type: string
+      permissions:
+        items:
+          type: string
+        type: array
+    required:
+    - name
+    - permissions
+    type: object
+  internal_handler.createStaffRequest:
+    properties:
+      email:
+        type: string
+      first_name:
+        maxLength: 80
+        type: string
+      last_name:
+        maxLength: 80
+        type: string
+      role_ids:
+        items:
+          type: string
+        type: array
+    required:
+    - email
+    type: object
+  internal_handler.createVenueRequest:
+    properties:
+      first_name:
+        maxLength: 80
+        type: string
+      last_name:
+        maxLength: 80
+        type: string
+      owner_email:
+        type: string
+      venue_name:
+        maxLength: 120
+        minLength: 2
+        type: string
+      venue_type:
+        enum:
+        - restaurant
+        - bar
+        - cafe
+        - hybrid
+        type: string
+    required:
+    - owner_email
+    - venue_name
+    type: object
+  internal_handler.forgotPasswordRequest:
+    properties:
+      email:
+        type: string
+      venue_slug:
+        type: string
+    required:
+    - email
+    - venue_slug
+    type: object
+  internal_handler.loginRequest:
+    properties:
+      captcha_token:
+        type: string
+      email:
+        type: string
+      password:
+        type: string
+      venue_slug:
+        type: string
+    required:
+    - email
+    - password
+    - venue_slug
+    type: object
+  internal_handler.platformLoginRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    required:
+    - email
+    - password
+    type: object
+  internal_handler.refreshRequest:
+    properties:
+      refresh_token:
+        type: string
+    required:
+    - refresh_token
+    type: object
+  internal_handler.resetPasswordRequest:
+    properties:
+      new_password:
+        maxLength: 200
+        minLength: 8
+        type: string
+      token:
+        type: string
+    required:
+    - new_password
+    - token
+    type: object
+  internal_handler.setUserStatusRequest:
+    properties:
+      status:
+        enum:
+        - active
+        - disabled
+        type: string
+    required:
+    - status
+    type: object
+  internal_handler.setVenueStatusRequest:
+    properties:
+      status:
+        enum:
+        - active
+        - suspended
+        - closed
+        type: string
+    required:
+    - status
+    type: object
+info:
+  contact: {}
+  description: Modular, multi-tenant hospitality platform API.
+  title: Tavola API
+  version: 0.1.0
+paths:
+  /account:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete my account
+      tags:
+      - account
+  /account/sessions:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Revoke all other sessions
+      tags:
+      - account
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List my sessions
+      tags:
+      - account
+  /account/sessions/{id}:
+    delete:
+      parameters:
+      - description: session id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Revoke a session
+      tags:
+      - account
+  /auth/change-password:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: passwords
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.changePasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Change password
+      tags:
+      - auth
+  /auth/forgot-password:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: account
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.forgotPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Request a password reset
+      tags:
+      - auth
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: device fingerprint for abuse protection
+        in: header
+        name: X-Device-Fingerprint
+        type: string
+      - description: credentials
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.loginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Log in
+      tags:
+      - auth
+  /auth/logout:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Log out
+      tags:
+      - auth
+  /auth/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Current user
+      tags:
+      - auth
+  /auth/refresh:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: refresh token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.refreshRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Refresh tokens
+      tags:
+      - auth
+  /auth/reset-password:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: reset
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.resetPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Reset a password with a token
+      tags:
+      - auth
+  /health:
+    get:
+      description: Liveness probe plus readiness of optional dependencies.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Health check
+      tags:
+      - health
+  /me/notifications:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: In-app notification feed
+      tags:
+      - notifications
+  /me/notifications/{id}/read:
+    post:
+      parameters:
+      - description: notification id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Mark notification read
+      tags:
+      - notifications
+  /platform/auth/change-password:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: passwords
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.changePasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Platform admin change password
+      tags:
+      - platform
+  /platform/auth/login:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: credentials
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.platformLoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Platform admin login
+      tags:
+      - platform
+  /platform/auth/logout:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Platform admin logout
+      tags:
+      - platform
+  /platform/auth/refresh:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: refresh token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.refreshRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Platform admin token refresh
+      tags:
+      - platform
+  /platform/venues:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List venues
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createVenueRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a venue and its owner
+      tags:
+      - platform
+  /platform/venues/{id}/status:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: status
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.setVenueStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set venue status
+      tags:
+      - platform
+  /roles:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List roles
+      tags:
+      - roles
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: role
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createRoleRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a role
+      tags:
+      - roles
+  /users:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List staff users
+      tags:
+      - users
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: staff
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createStaffRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a staff user
+      tags:
+      - users
+  /users/{id}:
+    delete:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Remove a staff user
+      tags:
+      - users
+  /users/{id}/status:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: status
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.setUserStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set staff status
+      tags:
+      - users
+securityDefinitions:
+  BearerAuth:
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

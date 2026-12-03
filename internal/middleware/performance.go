@@ -10,9 +10,10 @@ import (
 // Deps are the runtime dependencies the middleware stack wires in. Any field
 // may be nil; the stack degrades accordingly.
 type Deps struct {
-	Redis    *redis.Client
-	Audit    AuditRecorder
-	Sessions SessionStore
+	Redis            *redis.Client
+	Audit            AuditRecorder
+	Sessions         SessionStore
+	PlatformSessions PlatformSessionStore
 }
 
 // Preset applies a tuned global middleware stack and returns a SessionManager

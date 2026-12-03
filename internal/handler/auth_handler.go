@@ -1,64 +1,35 @@
 package handler
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 
+	"github.com/Elissa-DI/tavola/internal/captcha"
 	"github.com/Elissa-DI/tavola/internal/domain"
+	"github.com/Elissa-DI/tavola/internal/security"
 	"github.com/Elissa-DI/tavola/internal/service"
 	"github.com/Elissa-DI/tavola/pkg/response"
 )
 
-// AuthHandler exposes authentication and onboarding endpoints.
+// AuthHandler exposes venue-user authentication and the password lifecycle.
 type AuthHandler struct {
-	auth *service.AuthService
+	auth         *service.AuthService
+	attempts     *security.AttemptTracker
+	captcha      captcha.Verifier
+	captchaAfter int
 }
 
 // NewAuthHandler constructs an AuthHandler.
-func NewAuthHandler(auth *service.AuthService) *AuthHandler { return &AuthHandler{auth: auth} }
-
-type registerRequest struct {
-	VenueName string `json:"venue_name" validate:"required,min=2,max=120"`
-	VenueType string `json:"venue_type" validate:"omitempty,oneof=restaurant bar cafe hybrid"`
-	Email     string `json:"email" validate:"required,email"`
-	Password  string `json:"password" validate:"required,min=8,max=200"`
-	FirstName string `json:"first_name" validate:"omitempty,max=80"`
-	LastName  string `json:"last_name" validate:"omitempty,max=80"`
-}
-
-// Register onboards a new venue and its owner.
-// @Summary  Register a new venue and owner
-// @Tags     auth
-// @Accept   json
-// @Produce  json
-// @Param    body body registerRequest true "registration"
-// @Success  201 {object} response.Response
-// @Router   /auth/register [post]
-func (h *AuthHandler) Register(c *gin.Context) {
-	var req registerRequest
-	if !bindJSON(c, &req) {
-		return
-	}
-	res, err := h.auth.Register(c.Request.Context(), service.RegisterInput{
-		VenueName: req.VenueName,
-		VenueType: domain.VenueType(req.VenueType),
-		Email:     req.Email,
-		Password:  req.Password,
-		FirstName: req.FirstName,
-		LastName:  req.LastName,
-		UserAgent: c.Request.UserAgent(),
-		IP:        c.ClientIP(),
-	})
-	if err != nil {
-		respondError(c, err)
-		return
-	}
-	response.Created(c, res)
+func NewAuthHandler(auth *service.AuthService, attempts *security.AttemptTracker, cap captcha.Verifier, captchaAfter int) *AuthHandler {
+	return &AuthHandler{auth: auth, attempts: attempts, captcha: cap, captchaAfter: captchaAfter}
 }
 
 type loginRequest struct {
-	VenueSlug string `json:"venue_slug" validate:"required"`
-	Email     string `json:"email" validate:"required,email"`
-	Password  string `json:"password" validate:"required"`
+	VenueSlug    string `json:"venue_slug" validate:"required"`
+	Email        string `json:"email" validate:"required,email"`
+	Password     string `json:"password" validate:"required"`
+	CaptchaToken string `json:"captcha_token"`
 }
 
 // Login authenticates a user within a venue.
@@ -66,6 +37,7 @@ type loginRequest struct {
 // @Tags     auth
 // @Accept   json
 // @Produce  json
+// @Param    X-Device-Fingerprint header string false "device fingerprint for abuse protection"
 // @Param    body body loginRequest true "credentials"
 // @Success  200 {object} response.Response
 // @Router   /auth/login [post]
@@ -74,12 +46,33 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	res, err := h.auth.Login(c.Request.Context(), req.VenueSlug, req.Email, req.Password,
+	ctx := c.Request.Context()
+	identity := security.Identity(c.ClientIP(), deviceFingerprint(c))
+
+	// Captcha gate: once this client has failed enough recent attempts, a valid
+	// captcha is required before the password is even checked.
+	if h.attempts.Count(ctx, identity) >= h.captchaAfter {
+		if req.CaptchaToken == "" {
+			response.BadRequest(c, "captcha required", gin.H{"captcha_required": true})
+			return
+		}
+		ok, err := h.captcha.Verify(ctx, req.CaptchaToken, c.ClientIP())
+		if err != nil || !ok {
+			response.BadRequest(c, "captcha verification failed", gin.H{"captcha_required": true})
+			return
+		}
+	}
+
+	res, err := h.auth.Login(ctx, req.VenueSlug, req.Email, req.Password,
 		c.Request.UserAgent(), c.ClientIP())
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidCreds) {
+			h.attempts.Fail(ctx, identity)
+		}
 		respondError(c, err)
 		return
 	}
+	h.attempts.Reset(ctx, identity)
 	response.OK(c, res)
 }
 
@@ -129,6 +122,86 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	response.OK(c, gin.H{"logged_out": true})
 }
 
+type forgotPasswordRequest struct {
+	VenueSlug string `json:"venue_slug" validate:"required"`
+	Email     string `json:"email" validate:"required,email"`
+}
+
+// ForgotPassword starts the password reset flow (always returns 200).
+// @Summary  Request a password reset
+// @Tags     auth
+// @Accept   json
+// @Produce  json
+// @Param    body body forgotPasswordRequest true "account"
+// @Success  200 {object} response.Response
+// @Router   /auth/forgot-password [post]
+func (h *AuthHandler) ForgotPassword(c *gin.Context) {
+	var req forgotPasswordRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	if err := h.auth.ForgotPassword(c.Request.Context(), req.VenueSlug, req.Email); err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"message": "if the account exists, a reset link has been sent"})
+}
+
+type resetPasswordRequest struct {
+	Token       string `json:"token" validate:"required"`
+	NewPassword string `json:"new_password" validate:"required,min=8,max=200"`
+}
+
+// ResetPassword completes the password reset flow.
+// @Summary  Reset a password with a token
+// @Tags     auth
+// @Accept   json
+// @Produce  json
+// @Param    body body resetPasswordRequest true "reset"
+// @Success  200 {object} response.Response
+// @Router   /auth/reset-password [post]
+func (h *AuthHandler) ResetPassword(c *gin.Context) {
+	var req resetPasswordRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	if err := h.auth.ResetPassword(c.Request.Context(), req.Token, req.NewPassword); err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"message": "password updated, please sign in"})
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password" validate:"required"`
+	NewPassword     string `json:"new_password" validate:"required,min=8,max=200"`
+}
+
+// ChangePassword updates the authenticated user's password.
+// @Summary  Change password
+// @Tags     auth
+// @Accept   json
+// @Produce  json
+// @Security BearerAuth
+// @Param    body body changePasswordRequest true "passwords"
+// @Success  200 {object} response.Response
+// @Router   /auth/change-password [post]
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	var req changePasswordRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	uid, _ := actorUserID(c)
+	vid, _ := venueID(c)
+	sid, _ := sessionID(c)
+	if err := h.auth.ChangePassword(c.Request.Context(), vid, uid, sid,
+		req.CurrentPassword, req.NewPassword); err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"message": "password changed; refresh your token to continue"})
+}
+
 // Me returns the authenticated principal.
 // @Summary  Current user
 // @Tags     auth
@@ -141,6 +214,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	vid, _ := venueID(c)
 	roles, _ := c.Get("user_roles")
 	perms, _ := c.Get("user_perms")
+	mustChange, _ := c.Get("must_change_password")
 	permList := make([]string, 0)
 	if set, ok := perms.(map[string]struct{}); ok {
 		for p := range set {
@@ -148,9 +222,10 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		}
 	}
 	response.OK(c, gin.H{
-		"user_id":     uid,
-		"venue_id":    vid,
-		"roles":       roles,
-		"permissions": permList,
+		"user_id":              uid,
+		"venue_id":             vid,
+		"roles":                roles,
+		"permissions":          permList,
+		"must_change_password": mustChange,
 	})
 }

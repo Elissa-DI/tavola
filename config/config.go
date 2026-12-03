@@ -22,14 +22,17 @@ const (
 
 // Config is the root configuration aggregate.
 type Config struct {
-	App    AppConfig
-	Server ServerConfig
-	DB     DBConfig
-	Redis  RedisConfig
-	JWT    JWTConfig
-	CORS   CORSConfig
-	AI     AIConfig
-	Email  EmailConfig
+	App      AppConfig
+	Server   ServerConfig
+	DB       DBConfig
+	Redis    RedisConfig
+	JWT      JWTConfig
+	CORS     CORSConfig
+	AI       AIConfig
+	Email    EmailConfig
+	Auth     AuthConfig
+	Platform PlatformConfig
+	Captcha  CaptchaConfig
 }
 
 // AppConfig holds general application settings.
@@ -123,6 +126,33 @@ type EmailConfig struct {
 	Password string
 }
 
+// AuthConfig tunes credential lifecycle and abuse protection.
+type AuthConfig struct {
+	MaxFailedLogins   int           // consecutive failures before the account is locked
+	LockDuration      time.Duration // how long a locked account stays locked
+	CaptchaAfter      int           // failed attempts (per ip+device) before a captcha is required
+	ResetTokenTTL     time.Duration // password reset token lifetime
+	TempPasswordGrace time.Duration // age after which an unchanged temp password triggers reminders
+	AppBaseURL        string        // base URL used to build links in emails (e.g. reset links)
+}
+
+// PlatformConfig holds the bootstrap platform super-admin. On first boot, if no
+// platform admin exists and these are set, one is created with a forced password
+// change. Leave the password empty to skip bootstrapping.
+type PlatformConfig struct {
+	BootstrapEmail    string
+	BootstrapPassword string
+	BootstrapName     string
+}
+
+// CaptchaConfig configures captcha verification. When Enabled is false a
+// development verifier accepts any non-empty token.
+type CaptchaConfig struct {
+	Enabled  bool
+	Provider string // e.g. "turnstile", "recaptcha", "hcaptcha"
+	Secret   string
+}
+
 // devDefaultSecret is the throwaway JWT secret used in development. The app
 // refuses to boot in production if this value is still in use.
 const devDefaultSecret = "dev-insecure-change-me"
@@ -189,6 +219,24 @@ func Load() (*Config, error) {
 			Port:     getEnv("SMTP_PORT", "1025"),
 			User:     getEnv("SMTP_USER", ""),
 			Password: getEnv("SMTP_PASSWORD", ""),
+		},
+		Auth: AuthConfig{
+			MaxFailedLogins:   getEnvInt("AUTH_MAX_FAILED_LOGINS", 5),
+			LockDuration:      getEnvDuration("AUTH_LOCK_DURATION", 15*time.Minute),
+			CaptchaAfter:      getEnvInt("AUTH_CAPTCHA_AFTER", 2),
+			ResetTokenTTL:     getEnvDuration("AUTH_RESET_TOKEN_TTL", time.Hour),
+			TempPasswordGrace: getEnvDuration("AUTH_TEMP_PASSWORD_GRACE", 3*24*time.Hour),
+			AppBaseURL:        getEnv("APP_BASE_URL", "http://localhost:8080"),
+		},
+		Platform: PlatformConfig{
+			BootstrapEmail:    getEnv("PLATFORM_ADMIN_EMAIL", ""),
+			BootstrapPassword: getEnv("PLATFORM_ADMIN_PASSWORD", ""),
+			BootstrapName:     getEnv("PLATFORM_ADMIN_NAME", "Platform Admin"),
+		},
+		Captcha: CaptchaConfig{
+			Enabled:  getEnvBool("CAPTCHA_ENABLED", false),
+			Provider: getEnv("CAPTCHA_PROVIDER", ""),
+			Secret:   getEnv("CAPTCHA_SECRET", ""),
 		},
 	}
 

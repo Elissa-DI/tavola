@@ -64,6 +64,33 @@ func (r *VenueRepo) Update(ctx context.Context, v *domain.Venue) error {
 	return nil
 }
 
+func (r *VenueRepo) List(ctx context.Context) ([]domain.Venue, error) {
+	rows, err := r.q(ctx).Query(ctx, `
+		SELECT id, name, slug, venue_type, deployment, status, modules, created_at, updated_at, deleted_at
+		FROM venues WHERE deleted_at IS NULL ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.Venue{}
+	for rows.Next() {
+		var v domain.Venue
+		var modules []byte
+		if err := rows.Scan(&v.ID, &v.Name, &v.Slug, &v.Type, &v.Deployment, &v.Status, &modules,
+			&v.CreatedAt, &v.UpdatedAt, &v.DeletedAt); err != nil {
+			return nil, err
+		}
+		if len(modules) > 0 {
+			_ = json.Unmarshal(modules, &v.Modules)
+		}
+		if v.Modules == nil {
+			v.Modules = map[domain.Module]bool{}
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (r *VenueRepo) scanOne(ctx context.Context, where string, args ...any) (*domain.Venue, error) {
 	var v domain.Venue
 	var modules []byte

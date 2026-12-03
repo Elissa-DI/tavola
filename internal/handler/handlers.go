@@ -7,6 +7,9 @@ package handler
 type Handlers struct {
 	Health        *HealthHandler
 	Auth          *AuthHandler
+	Platform      *PlatformHandler
 	Role          *RoleHandler
+	Users         *UserHandler
+	Account       *AccountHandler
 	Notifications *NotificationHandler
 }

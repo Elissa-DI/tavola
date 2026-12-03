@@ -185,17 +185,27 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
 
 - **Phase 0 — Foundation (done):** skeleton, config, middleware stack, `/health`, graceful
   shutdown, DI composition root.
-- **Phase 1 — Tenancy & identity:** `Venue`, `User`, RBAC, auth (JWT + sessions), seed Owner.
-- **Phase 2 — Menu & tables:** structured menu, QR, tables, stations.
-- **Phase 3 — Orders engine:** order → station fan-out → prep tracking → waiter dispatch;
+- **Phase 1 — Tenancy & identity (done):** `Venue`, `User`, RBAC, auth (JWT + sessions),
+  reusable notifications (email/SMS/in-app), audit trail.
+- **Phase 2 — Auth hardening, account lifecycle & platform provisioning (done):** platform
+  super-admin tier (no public self-register); admin-provisioned venues + owner with temp
+  password; forced password change + reminders; staff provisioning; password change /
+  forgot / reset; session list + revoke (one/all-others); soft-delete account (full erasure
+  specified in [PERFECTIONISM_LEVEL_1.md](PERFECTIONISM_LEVEL_1.md)); account lockout +
+  captcha gating (IP + device fingerprint); real Redis rate limiter; constant-time login +
+  refresh reuse detection; Swagger at `/swagger/index.html`. See [AUTH.md](AUTH.md).
+- **Phase 3 — MFA & third-party sign-in:** TOTP + email/SMS OTP + recovery codes; Google
+  (OIDC) and Apple sign-in. (Deferred from Phase 2 to keep that push shippable.)
+- **Phase 4 — Menu & tables:** structured menu, QR, tables, stations.
+- **Phase 5 — Orders engine:** order → station fan-out → prep tracking → waiter dispatch;
   dine-in + takeaway.
-- **Phase 4 — Invoices & payments:** bills, split, tips, idempotent payments; remote
+- **Phase 6 — Invoices & payments:** bills, split, tips, idempotent payments; remote
   prepayment + ETA.
-- **Phase 5 — Loyalty & guest lifecycle:** treats, appetizer codes, birthdays, reminders,
+- **Phase 7 — Loyalty & guest lifecycle:** treats, appetizer codes, birthdays, reminders,
   rewards (worker-driven).
-- **Phase 6 — AI:** menu chat assistant (grounded), suggestions, the bot.
-- **Phase 7 — Subscriptions & control plane:** plans, billing, dedicated-instance provisioning.
-- **Phase 8 — Reviews, reporting, polish.**
+- **Phase 8 — AI:** menu chat assistant (grounded), suggestions, the bot.
+- **Phase 9 — Subscriptions & control plane:** plans, billing, dedicated-instance provisioning.
+- **Phase 10 — Venue review/approve workflow + reporting + polish.**
 
 ---
 

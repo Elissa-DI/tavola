@@ -46,7 +46,22 @@ func authenticate(c *gin.Context, mgr *jwt.Manager) *jwt.Claims {
 	c.Set(SessionIDKey, claims.SessionID.String())
 	c.Set(UserRolesKey, claims.Roles)
 	c.Set(UserPermsKey, perms)
+	c.Set(MustChangeKey, claims.MustChange)
 	return claims
+}
+
+// RequirePasswordChanged blocks a principal who still holds a temporary password
+// from reaching protected routes. It must run after authentication. The caller
+// exempts the change-password, logout and me endpoints so the user has a path to
+// resolve the requirement. [P1]
+func RequirePasswordChanged() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if mustChange, _ := c.Get(MustChangeKey); mustChange == true {
+			response.Forbidden(c, "password change required before continuing")
+			return
+		}
+		c.Next()
+	}
 }
 
 // RequireRole gates a route to any of the given role names. Auth must run

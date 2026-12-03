@@ -31,6 +31,12 @@ type Claims struct {
 	Roles     []string  `json:"roles,omitempty"`
 	Perms     []string  `json:"perms,omitempty"`
 	Type      TokenType `json:"typ"`
+	// Platform marks a platform super-admin token. Such tokens carry no venue,
+	// roles or permissions; authorization is the platform flag itself.
+	Platform bool `json:"plat,omitempty"`
+	// MustChange is true while the principal still holds a temporary password and
+	// must change it before using protected routes.
+	MustChange bool `json:"chg,omitempty"`
 	jwt.RegisteredClaims
 }
 

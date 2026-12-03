@@ -6,28 +6,35 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Elissa-DI/tavola/config"
 	"github.com/Elissa-DI/tavola/internal/domain"
+	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository"
 	"github.com/Elissa-DI/tavola/pkg/hash"
 	"github.com/Elissa-DI/tavola/pkg/jwt"
+	"github.com/Elissa-DI/tavola/pkg/secret"
 )
 
-// AuthService handles venue onboarding, login, token refresh and logout.
+// dummyHash is a real bcrypt hash computed once at startup. Login compares
+// against it when the email/venue does not exist, so the work factor is spent
+// either way and response time does not reveal whether an account exists
+// (constant-time login). The plaintext is irrelevant and never used.
+var dummyHash, _ = hash.Password("timing-equalizer-value-not-a-credential")
+
+// AuthService handles venue-user login, token refresh, logout and the password
+// lifecycle (change, forgot, reset). Venue onboarding lives in VenueService.
 type AuthService struct {
 	venues   repository.VenueRepository
 	users    repository.UserRepository
 	roles    repository.RoleRepository
 	sessions repository.SessionRepository
-	tx       repository.Tx
+	resets   repository.PasswordResetRepository
+	notifier notification.Notifier
 	jwt      *jwt.Manager
 	cfg      *config.Config
 }
@@ -38,115 +45,79 @@ func NewAuthService(
 	users repository.UserRepository,
 	roles repository.RoleRepository,
 	sessions repository.SessionRepository,
-	tx repository.Tx,
+	resets repository.PasswordResetRepository,
+	notifier notification.Notifier,
 	jwtMgr *jwt.Manager,
 	cfg *config.Config,
 ) *AuthService {
-	return &AuthService{venues: venues, users: users, roles: roles, sessions: sessions, tx: tx, jwt: jwtMgr, cfg: cfg}
-}
-
-// RegisterInput is the data to onboard a new venue and its owner.
-type RegisterInput struct {
-	VenueName string
-	VenueType domain.VenueType
-	Email     string
-	Password  string
-	FirstName string
-	LastName  string
-	UserAgent string
-	IP        string
+	return &AuthService{
+		venues: venues, users: users, roles: roles, sessions: sessions,
+		resets: resets, notifier: notifier, jwt: jwtMgr, cfg: cfg,
+	}
 }
 
 // AuthResult carries issued tokens and the authenticated principal.
 type AuthResult struct {
-	AccessToken  string        `json:"access_token"`
-	RefreshToken string        `json:"refresh_token"`
-	ExpiresIn    int           `json:"expires_in"` // access token lifetime, seconds
-	User         *domain.User  `json:"user"`
-	Venue        *domain.Venue `json:"venue"`
+	AccessToken        string        `json:"access_token"`
+	RefreshToken       string        `json:"refresh_token"`
+	ExpiresIn          int           `json:"expires_in"` // access token lifetime, seconds
+	MustChangePassword bool          `json:"must_change_password"`
+	User               *domain.User  `json:"user"`
+	Venue              *domain.Venue `json:"venue"`
 }
 
-// Register creates a venue, its default roles and an Owner user atomically,
-// then issues a session and tokens.
-func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*AuthResult, error) {
-	if len(in.Password) < 8 {
-		return nil, fmt.Errorf("%w: password must be at least 8 characters", domain.ErrInvalidInput)
-	}
-	if in.VenueType == "" {
-		in.VenueType = domain.VenueRestaurant
-	}
-	pwHash, err := hash.Password(in.Password)
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now().UTC()
-	venue := &domain.Venue{
-		BaseEntity: domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
-		Name:       in.VenueName,
-		Type:       in.VenueType,
-		Deployment: domain.DeploymentPooled,
-		Status:     domain.VenueActive,
-		Modules:    defaultModules(),
-	}
-	user := &domain.User{
-		BaseEntity:   domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
-		VenueID:      venue.ID,
-		Email:        strings.ToLower(strings.TrimSpace(in.Email)),
-		PasswordHash: pwHash,
-		FirstName:    in.FirstName,
-		LastName:     in.LastName,
-		Status:       domain.UserActive,
-	}
-
-	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
-		venue.Slug, err = s.uniqueSlug(ctx, in.VenueName)
-		if err != nil {
-			return err
-		}
-		if err := s.venues.Create(ctx, venue); err != nil {
-			return err
-		}
-		if err := s.users.Create(ctx, user); err != nil {
-			return err
-		}
-		ownerRoleID, err := s.seedDefaultRoles(ctx, venue.ID)
-		if err != nil {
-			return err
-		}
-		return s.roles.AssignToUser(ctx, user.ID, ownerRoleID)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return s.issue(ctx, user, venue, in.UserAgent, in.IP)
-}
-
-// Login authenticates a user within a venue (by slug) and issues tokens.
+// Login authenticates a user within a venue (by slug) and issues tokens. It
+// enforces the DB-backed account lockout and reports whether a temporary
+// password must still be changed.
 func (s *AuthService) Login(ctx context.Context, venueSlug, email, password, ua, ip string) (*AuthResult, error) {
 	venue, err := s.venues.GetBySlug(ctx, venueSlug)
 	if err != nil {
-		return nil, domain.ErrInvalidCreds // don't reveal whether the venue exists
-	}
-	user, err := s.users.GetByEmail(ctx, venue.ID, email)
-	if err != nil || !hash.Compare(user.PasswordHash, password) {
+		// Still spend time hashing so a missing venue is indistinguishable.
+		_ = hash.Compare(dummyHash, password)
 		return nil, domain.ErrInvalidCreds
 	}
-	if user.Status != domain.UserActive {
+	user, err := s.users.GetByEmail(ctx, venue.ID, email)
+	if err != nil {
+		_ = hash.Compare(dummyHash, password) // constant-time: unknown email
+		return nil, domain.ErrInvalidCreds
+	}
+	if user.IsLocked() {
+		return nil, domain.ErrAccountLocked
+	}
+	if user.Status == domain.UserDisabled || user.Status == domain.UserDeleted {
 		return nil, domain.ErrForbidden
 	}
+	if !hash.Compare(user.PasswordHash, password) {
+		locked, ferr := recordFailure(ctx, s.users, user.ID, s.cfg.Auth.MaxFailedLogins, s.cfg.Auth.LockDuration)
+		if locked && ferr == nil {
+			return nil, domain.ErrAccountLocked
+		}
+		return nil, domain.ErrInvalidCreds
+	}
+	_ = s.users.ResetLoginState(ctx, user.ID)
 	return s.issue(ctx, user, venue, ua, ip)
 }
 
 // Refresh validates a refresh token, rotates the session and issues new tokens.
+// It performs reuse detection: presenting a token that no longer matches the
+// stored hash of an otherwise-active session is treated as theft — the session
+// is revoked so neither party can use it.
 func (s *AuthService) Refresh(ctx context.Context, refreshToken, ua, ip string) (*AuthResult, error) {
 	claims, err := s.jwt.Validate(refreshToken)
 	if err != nil || claims.Type != jwt.RefreshToken {
 		return nil, domain.ErrUnauthorized
 	}
 	sess, err := s.sessions.GetByID(ctx, claims.SessionID)
-	if err != nil || !sess.IsActive() || sess.RefreshTokenHash != hashToken(refreshToken) {
+	if err != nil {
+		return nil, domain.ErrUnauthorized
+	}
+	if !sess.IsActive() {
+		return nil, domain.ErrUnauthorized
+	}
+	if sess.RefreshTokenHash != hashToken(refreshToken) {
+		// An active session presented with a stale token → replay of a rotated
+		// token. Revoke the whole session chain defensively.
+		_ = s.sessions.Revoke(ctx, sess.ID)
 		return nil, domain.ErrUnauthorized
 	}
 	venue, err := s.venues.GetByID(ctx, sess.VenueID)
@@ -173,20 +144,118 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, ua, ip string) 
 	}
 	access, err := s.jwt.Generate(jwt.Claims{
 		UserID: user.ID, VenueID: venue.ID, SessionID: sess.ID,
-		Roles: roles, Perms: perms, Type: jwt.AccessToken,
+		Roles: roles, Perms: perms, MustChange: user.MustChangePassword, Type: jwt.AccessToken,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &AuthResult{
 		AccessToken: access, RefreshToken: newRefresh,
-		ExpiresIn: int(s.cfg.JWT.AccessTTL.Seconds()), User: user, Venue: venue,
+		ExpiresIn:          int(s.cfg.JWT.AccessTTL.Seconds()),
+		MustChangePassword: user.MustChangePassword,
+		User:               user, Venue: venue,
 	}, nil
 }
 
 // Logout revokes the session behind the given id.
 func (s *AuthService) Logout(ctx context.Context, sessionID uuid.UUID) error {
 	return s.sessions.Revoke(ctx, sessionID)
+}
+
+// ChangePassword verifies the current password and sets a new one, clearing the
+// must-change flag and revoking every OTHER session for the user (the current
+// session stays alive so the client is not logged out mid-request).
+func (s *AuthService) ChangePassword(ctx context.Context, venueID, userID, currentSession uuid.UUID, oldPassword, newPassword string) error {
+	if !validatePasswordStrength(newPassword) {
+		return fmt.Errorf("%w: password must be 8-200 characters", domain.ErrInvalidInput)
+	}
+	user, err := s.users.GetByID(ctx, venueID, userID)
+	if err != nil {
+		return err
+	}
+	if !hash.Compare(user.PasswordHash, oldPassword) {
+		return domain.ErrInvalidCreds
+	}
+	pwHash, err := hash.Password(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.users.SetPassword(ctx, userID, pwHash, false); err != nil {
+		return err
+	}
+	return s.sessions.RevokeAllForUserExcept(ctx, userID, currentSession)
+}
+
+// ForgotPassword issues a reset token and emails it. To avoid leaking which
+// emails exist, it always returns nil regardless of whether the user was found.
+func (s *AuthService) ForgotPassword(ctx context.Context, venueSlug, email string) error {
+	venue, err := s.venues.GetBySlug(ctx, venueSlug)
+	if err != nil {
+		return nil
+	}
+	user, err := s.users.GetByEmail(ctx, venue.ID, email)
+	if err != nil {
+		return nil
+	}
+	raw, err := secret.Token(32)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if err := s.resets.Create(ctx, &domain.PasswordResetToken{
+		ID:        uuid.New(),
+		UserID:    user.ID,
+		TokenHash: hashToken(raw),
+		ExpiresAt: now.Add(s.cfg.Auth.ResetTokenTTL),
+		CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+	link := fmt.Sprintf("%s/reset-password?token=%s", s.cfg.Auth.AppBaseURL, raw)
+	body := fmt.Sprintf(
+		"<p>A password reset was requested for your %s account.</p>"+
+			"<p><a href=\"%s\">Reset your password</a> — this link expires in %s.</p>"+
+			"<p>If you did not request this, you can ignore this email.</p>",
+		venue.Name, link, s.cfg.Auth.ResetTokenTTL)
+	if s.notifier != nil {
+		vid := venue.ID
+		uid := user.ID
+		_ = s.notifier.Notify(ctx, notification.Request{
+			VenueID:  &vid,
+			UserID:   &uid,
+			Channels: []domain.NotificationChannel{domain.ChannelEmail},
+			Email:    user.Email,
+			Subject:  "Reset your password",
+			Body:     body,
+			Template: "password_reset",
+		})
+	}
+	return nil
+}
+
+// ResetPassword consumes a reset token and sets a new password, then revokes
+// every session for the user (a credential reset invalidates all logins).
+func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword string) error {
+	if !validatePasswordStrength(newPassword) {
+		return fmt.Errorf("%w: password must be 8-200 characters", domain.ErrInvalidInput)
+	}
+	tok, err := s.resets.GetByHash(ctx, hashToken(rawToken))
+	if err != nil {
+		return domain.ErrUnauthorized
+	}
+	if !tok.IsUsable() {
+		return domain.ErrUnauthorized
+	}
+	pwHash, err := hash.Password(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.users.SetPassword(ctx, tok.UserID, pwHash, false); err != nil {
+		return err
+	}
+	_ = s.resets.MarkUsed(ctx, tok.ID)
+	_ = s.resets.DeleteForUser(ctx, tok.UserID)
+	return s.sessions.RevokeAllForUser(ctx, tok.UserID)
 }
 
 // --- helpers ---
@@ -214,14 +283,16 @@ func (s *AuthService) issue(ctx context.Context, user *domain.User, venue *domai
 	}
 	access, err := s.jwt.Generate(jwt.Claims{
 		UserID: user.ID, VenueID: venue.ID, SessionID: sessionID,
-		Roles: roles, Perms: perms, Type: jwt.AccessToken,
+		Roles: roles, Perms: perms, MustChange: user.MustChangePassword, Type: jwt.AccessToken,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &AuthResult{
 		AccessToken: access, RefreshToken: refresh,
-		ExpiresIn: int(s.cfg.JWT.AccessTTL.Seconds()), User: user, Venue: venue,
+		ExpiresIn:          int(s.cfg.JWT.AccessTTL.Seconds()),
+		MustChangePassword: user.MustChangePassword,
+		User:               user, Venue: venue,
 	}, nil
 }
 
@@ -242,71 +313,6 @@ func (s *AuthService) resolve(ctx context.Context, userID uuid.UUID) (roles, per
 		}
 	}
 	return roles, perms, nil
-}
-
-// seedDefaultRoles creates the default roles for a venue and returns the Owner
-// role id.
-func (s *AuthService) seedDefaultRoles(ctx context.Context, venueID uuid.UUID) (uuid.UUID, error) {
-	var ownerID uuid.UUID
-	now := time.Now().UTC()
-	for _, def := range domain.DefaultRoles {
-		role := &domain.Role{
-			BaseEntity:  domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
-			VenueID:     venueID,
-			Name:        def.Name,
-			Description: def.Description,
-			IsSystem:    true,
-		}
-		if err := s.roles.Create(ctx, role); err != nil {
-			return uuid.Nil, err
-		}
-		perms := def.Permissions
-		if def.Name == "Owner" {
-			perms = domain.AllPermissionCodes()
-		}
-		if err := s.roles.SetPermissions(ctx, role.ID, perms); err != nil {
-			return uuid.Nil, err
-		}
-		if def.Name == "Owner" {
-			ownerID = role.ID
-		}
-	}
-	return ownerID, nil
-}
-
-var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
-
-// uniqueSlug derives a URL slug from name and ensures it is unique.
-func (s *AuthService) uniqueSlug(ctx context.Context, name string) (string, error) {
-	base := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(name), "-"), "-")
-	if base == "" {
-		base = "venue"
-	}
-	slug := base
-	for i := 2; ; i++ {
-		_, err := s.venues.GetBySlug(ctx, slug)
-		if errors.Is(err, domain.ErrNotFound) {
-			return slug, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		slug = fmt.Sprintf("%s-%d", base, i)
-		if i > 1000 {
-			return fmt.Sprintf("%s-%s", base, uuid.NewString()[:8]), nil
-		}
-	}
-}
-
-func defaultModules() map[domain.Module]bool {
-	m := map[domain.Module]bool{}
-	for _, mod := range domain.ToggleableModules {
-		m[mod] = false
-	}
-	// Reasonable starting defaults: reviews and staff on, the rest opt-in.
-	m[domain.ModuleReviews] = true
-	m[domain.ModuleStaff] = true
-	return m
 }
 
 func hashToken(t string) string {
