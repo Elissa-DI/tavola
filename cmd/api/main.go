@@ -114,6 +114,16 @@ func main() {
 		}
 		dispatcher := notification.NewDispatcher(emailSender, sms.NewLogSender(), notifRepo)
 
+		// Reusable branded email layout (header/footer from config props).
+		mailBuilder := email.NewBuilder(email.Brand{
+			Name:         cfg.Email.BrandName,
+			TagLine:      cfg.Email.BrandTagLine,
+			SupportEmail: cfg.Email.SupportEmail,
+			Location:     cfg.Email.Location,
+			Website:      cfg.Email.Website,
+		})
+		inviter := service.NewInviter(resetRepo, dispatcher, mailBuilder, cfg)
+
 		// Abuse protection: failed-attempt tracking + captcha verifier.
 		attempts := security.NewAttemptTracker(rdb, cfg.Auth.LockDuration)
 		var verifier captcha.Verifier = captcha.NewDevVerifier()
@@ -126,15 +136,15 @@ func main() {
 
 		// Services.
 		jwtMgr := jwt.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL, cfg.JWT.RefreshTTL)
-		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, resetRepo, dispatcher, jwtMgr, cfg)
-		venueSvc := service.NewVenueService(venueRepo, userRepo, roleRepo, store)
-		userSvc := service.NewUserService(userRepo, roleRepo, store, dispatcher, cfg)
+		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, resetRepo, inviter, jwtMgr, cfg)
+		venueSvc := service.NewVenueService(venueRepo, userRepo, roleRepo, store, inviter)
+		userSvc := service.NewUserService(userRepo, roleRepo, venueRepo, store, inviter)
 		accountSvc := service.NewAccountService(userRepo, sessionRepo)
 		roleSvc := service.NewRoleService(roleRepo)
 		notifSvc := service.NewNotificationService(notifRepo, dispatcher)
 		auditSvc := service.NewAuditService(auditRepo)
 		platformAuthSvc := service.NewPlatformAuthService(platformAdminRepo, platformSessionRepo, jwtMgr, cfg)
-		reminderSvc := service.NewReminderService(userRepo, dispatcher, cfg)
+		reminderSvc := service.NewReminderService(userRepo, dispatcher, mailBuilder, cfg)
 
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).

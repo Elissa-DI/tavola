@@ -27,7 +27,8 @@ type Request struct {
 	Phone string // recipient number, for the SMS channel
 
 	Subject  string // email subject / in-app title
-	Body     string // rendered message body (email html / sms text / in-app body)
+	Body     string // plain body used for SMS and the in-app feed
+	HTMLBody string // optional rich HTML body for the email channel; falls back to Body
 	Template string // optional template name, for the audit log
 	Metadata map[string]any
 }
@@ -105,7 +106,11 @@ func (d *Dispatcher) send(ctx context.Context, ch domain.NotificationChannel, re
 		if req.Email == "" {
 			return errNoRecipient
 		}
-		return d.emailSender.Send(ctx, req.Email, req.Subject, req.Body)
+		body := req.Body
+		if req.HTMLBody != "" {
+			body = req.HTMLBody
+		}
+		return d.emailSender.Send(ctx, req.Email, req.Subject, body)
 	case domain.ChannelSMS:
 		if d.smsSender == nil {
 			return errChannelDisabled

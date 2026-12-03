@@ -20,10 +20,11 @@ import (
 // provisions the venue, its default roles, and the owner account with a
 // temporary password that must be changed on first login.
 type VenueService struct {
-	venues repository.VenueRepository
-	users  repository.UserRepository
-	roles  repository.RoleRepository
-	tx     repository.Tx
+	venues  repository.VenueRepository
+	users   repository.UserRepository
+	roles   repository.RoleRepository
+	tx      repository.Tx
+	inviter *Inviter
 }
 
 // NewVenueService constructs a VenueService.
@@ -32,8 +33,9 @@ func NewVenueService(
 	users repository.UserRepository,
 	roles repository.RoleRepository,
 	tx repository.Tx,
+	inviter *Inviter,
 ) *VenueService {
-	return &VenueService{venues: venues, users: users, roles: roles, tx: tx}
+	return &VenueService{venues: venues, users: users, roles: roles, tx: tx, inviter: inviter}
 }
 
 // CreateVenueInput describes a new venue and its owner.
@@ -45,12 +47,12 @@ type CreateVenueInput struct {
 	LastName   string
 }
 
-// CreateVenueResult returns the created venue, its owner, and the one-time
-// temporary password the platform admin must deliver to the owner.
+// CreateVenueResult returns the created venue and its owner. No password is
+// returned or emailed: the owner receives a "set your password" link and
+// chooses their own credential.
 type CreateVenueResult struct {
-	Venue        *domain.Venue `json:"venue"`
-	Owner        *domain.User  `json:"owner"`
-	TempPassword string        `json:"temp_password"`
+	Venue *domain.Venue `json:"venue"`
+	Owner *domain.User  `json:"owner"`
 }
 
 // Create provisions a venue, its default roles and an owner atomically.
@@ -61,11 +63,14 @@ func (s *VenueService) Create(ctx context.Context, in CreateVenueInput) (*Create
 	if in.VenueType == "" {
 		in.VenueType = domain.VenueRestaurant
 	}
-	tempPw, err := secret.TempPassword()
+	// Create the account with an unguessable random password the owner never
+	// learns; they set their own via the emailed link. must_change stays true as
+	// defence in depth.
+	randomPw, err := secret.TempPassword()
 	if err != nil {
 		return nil, err
 	}
-	pwHash, err := hash.Password(tempPw)
+	pwHash, err := hash.Password(randomPw)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +115,11 @@ func (s *VenueService) Create(ctx context.Context, in CreateVenueInput) (*Create
 	if err != nil {
 		return nil, err
 	}
-	return &CreateVenueResult{Venue: venue, Owner: owner, TempPassword: tempPw}, nil
+	// Email the owner a set-password link (best-effort; logged on failure).
+	if s.inviter != nil {
+		_ = s.inviter.SendSetup(ctx, owner, venue.Name)
+	}
+	return &CreateVenueResult{Venue: venue, Owner: owner}, nil
 }
 
 // List returns venues the platform oversees.

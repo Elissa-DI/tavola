@@ -205,7 +205,12 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   rewards (worker-driven).
 - **Phase 8 — AI:** menu chat assistant (grounded), suggestions, the bot.
 - **Phase 9 — Subscriptions & control plane:** plans, billing, dedicated-instance provisioning.
-- **Phase 10 — Venue review/approve workflow + reporting + polish.**
+- **Phase 10 — Reporting & polish.**
+
+> Venue onboarding is **admin-created**: a platform admin creates the venue with a few
+> core details and the owner account; the owner later enriches the venue profile. Because
+> creation is gated behind platform staff, there is **no public venue review/approve-reject
+> workflow** — that phase has been dropped.
 
 ---
 

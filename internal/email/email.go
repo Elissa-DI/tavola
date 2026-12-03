@@ -21,9 +21,11 @@ type LogSender struct{}
 // NewLogSender constructs a LogSender.
 func NewLogSender() *LogSender { return &LogSender{} }
 
-// Send logs the email.
+// Send logs the email. The body is included because this sender is only used in
+// development (SMTP disabled); it lets developers see verification/reset links
+// without a mail server. Never enable the log sender in production.
 func (s *LogSender) Send(_ context.Context, to, subject, body string) error {
-	log.Info().Str("to", to).Str("subject", subject).Msg("[email:log] would send email")
+	log.Info().Str("to", to).Str("subject", subject).Str("body", body).Msg("[email:log] would send email")
 	return nil
 }
 

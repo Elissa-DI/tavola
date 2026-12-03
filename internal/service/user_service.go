@@ -8,33 +8,31 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Elissa-DI/tavola/config"
 	"github.com/Elissa-DI/tavola/internal/domain"
-	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository"
 	"github.com/Elissa-DI/tavola/pkg/hash"
 	"github.com/Elissa-DI/tavola/pkg/secret"
 )
 
 // UserService manages staff accounts within a venue: an owner or manager creates
-// staff with a temporary password and assigns roles.
+// staff, who then set their own password via an emailed link, and assigns roles.
 type UserService struct {
-	users    repository.UserRepository
-	roles    repository.RoleRepository
-	tx       repository.Tx
-	notifier notification.Notifier
-	cfg      *config.Config
+	users   repository.UserRepository
+	roles   repository.RoleRepository
+	venues  repository.VenueRepository
+	tx      repository.Tx
+	inviter *Inviter
 }
 
 // NewUserService constructs a UserService.
 func NewUserService(
 	users repository.UserRepository,
 	roles repository.RoleRepository,
+	venues repository.VenueRepository,
 	tx repository.Tx,
-	notifier notification.Notifier,
-	cfg *config.Config,
+	inviter *Inviter,
 ) *UserService {
-	return &UserService{users: users, roles: roles, tx: tx, notifier: notifier, cfg: cfg}
+	return &UserService{users: users, roles: roles, venues: venues, tx: tx, inviter: inviter}
 }
 
 // CreateStaffInput describes a new staff member.
@@ -47,14 +45,14 @@ type CreateStaffInput struct {
 	RoleIDs   []uuid.UUID
 }
 
-// CreateStaffResult returns the created user and the one-time temporary password.
+// CreateStaffResult returns the created user. No password is returned or
+// emailed: the staff member receives a "set your password" link.
 type CreateStaffResult struct {
-	User         *domain.User `json:"user"`
-	TempPassword string       `json:"temp_password"`
+	User *domain.User `json:"user"`
 }
 
-// CreateStaff provisions a staff account with a temporary password and the given
-// roles, then emails the credentials to the new user.
+// CreateStaff provisions a staff account with an unguessable random password the
+// user never learns, assigns roles, and emails a set-password link.
 func (s *UserService) CreateStaff(ctx context.Context, in CreateStaffInput) (*CreateStaffResult, error) {
 	if strings.TrimSpace(in.Email) == "" {
 		return nil, fmt.Errorf("%w: email is required", domain.ErrInvalidInput)
@@ -65,11 +63,11 @@ func (s *UserService) CreateStaff(ctx context.Context, in CreateStaffInput) (*Cr
 			return nil, fmt.Errorf("%w: role %s is not valid for this venue", domain.ErrInvalidInput, rid)
 		}
 	}
-	tempPw, err := secret.TempPassword()
+	randomPw, err := secret.TempPassword()
 	if err != nil {
 		return nil, err
 	}
-	pwHash, err := hash.Password(tempPw)
+	pwHash, err := hash.Password(randomPw)
 	if err != nil {
 		return nil, err
 	}
@@ -101,24 +99,16 @@ func (s *UserService) CreateStaff(ctx context.Context, in CreateStaffInput) (*Cr
 		return nil, err
 	}
 
-	if s.notifier != nil {
-		vid := in.VenueID
-		uid := user.ID
-		body := fmt.Sprintf(
-			"<p>An account has been created for you.</p>"+
-				"<p>Temporary password: <strong>%s</strong></p>"+
-				"<p>Sign in and change it right away.</p>", tempPw)
-		_ = s.notifier.Notify(ctx, notification.Request{
-			VenueID:  &vid,
-			UserID:   &uid,
-			Channels: []domain.NotificationChannel{domain.ChannelEmail},
-			Email:    user.Email,
-			Subject:  "Your account is ready",
-			Body:     body,
-			Template: "staff_invite",
-		})
+	// Email a set-password link. Best-effort: delivery failure is logged by the
+	// dispatcher and does not fail account creation.
+	if s.inviter != nil {
+		venueName := ""
+		if v, verr := s.venues.GetByID(ctx, in.VenueID); verr == nil {
+			venueName = v.Name
+		}
+		_ = s.inviter.SendSetup(ctx, user, venueName)
 	}
-	return &CreateStaffResult{User: user, TempPassword: tempPw}, nil
+	return &CreateStaffResult{User: user}, nil
 }
 
 // List returns the venue's staff.

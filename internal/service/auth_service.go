@@ -13,11 +13,9 @@ import (
 
 	"github.com/Elissa-DI/tavola/config"
 	"github.com/Elissa-DI/tavola/internal/domain"
-	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository"
 	"github.com/Elissa-DI/tavola/pkg/hash"
 	"github.com/Elissa-DI/tavola/pkg/jwt"
-	"github.com/Elissa-DI/tavola/pkg/secret"
 )
 
 // dummyHash is a real bcrypt hash computed once at startup. Login compares
@@ -34,7 +32,7 @@ type AuthService struct {
 	roles    repository.RoleRepository
 	sessions repository.SessionRepository
 	resets   repository.PasswordResetRepository
-	notifier notification.Notifier
+	inviter  *Inviter
 	jwt      *jwt.Manager
 	cfg      *config.Config
 }
@@ -46,13 +44,13 @@ func NewAuthService(
 	roles repository.RoleRepository,
 	sessions repository.SessionRepository,
 	resets repository.PasswordResetRepository,
-	notifier notification.Notifier,
+	inviter *Inviter,
 	jwtMgr *jwt.Manager,
 	cfg *config.Config,
 ) *AuthService {
 	return &AuthService{
 		venues: venues, users: users, roles: roles, sessions: sessions,
-		resets: resets, notifier: notifier, jwt: jwtMgr, cfg: cfg,
+		resets: resets, inviter: inviter, jwt: jwtMgr, cfg: cfg,
 	}
 }
 
@@ -186,8 +184,8 @@ func (s *AuthService) ChangePassword(ctx context.Context, venueID, userID, curre
 	return s.sessions.RevokeAllForUserExcept(ctx, userID, currentSession)
 }
 
-// ForgotPassword issues a reset token and emails it. To avoid leaking which
-// emails exist, it always returns nil regardless of whether the user was found.
+// ForgotPassword issues a reset token and emails a branded reset link. To avoid
+// leaking which emails exist, it returns nil whether or not the user was found.
 func (s *AuthService) ForgotPassword(ctx context.Context, venueSlug, email string) error {
 	venue, err := s.venues.GetBySlug(ctx, venueSlug)
 	if err != nil {
@@ -197,40 +195,7 @@ func (s *AuthService) ForgotPassword(ctx context.Context, venueSlug, email strin
 	if err != nil {
 		return nil
 	}
-	raw, err := secret.Token(32)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	if err := s.resets.Create(ctx, &domain.PasswordResetToken{
-		ID:        uuid.New(),
-		UserID:    user.ID,
-		TokenHash: hashToken(raw),
-		ExpiresAt: now.Add(s.cfg.Auth.ResetTokenTTL),
-		CreatedAt: now,
-	}); err != nil {
-		return err
-	}
-	link := fmt.Sprintf("%s/reset-password?token=%s", s.cfg.Auth.AppBaseURL, raw)
-	body := fmt.Sprintf(
-		"<p>A password reset was requested for your %s account.</p>"+
-			"<p><a href=\"%s\">Reset your password</a> — this link expires in %s.</p>"+
-			"<p>If you did not request this, you can ignore this email.</p>",
-		venue.Name, link, s.cfg.Auth.ResetTokenTTL)
-	if s.notifier != nil {
-		vid := venue.ID
-		uid := user.ID
-		_ = s.notifier.Notify(ctx, notification.Request{
-			VenueID:  &vid,
-			UserID:   &uid,
-			Channels: []domain.NotificationChannel{domain.ChannelEmail},
-			Email:    user.Email,
-			Subject:  "Reset your password",
-			Body:     body,
-			Template: "password_reset",
-		})
-	}
-	return nil
+	return s.inviter.SendReset(ctx, user, venue.Name)
 }
 
 // ResetPassword consumes a reset token and sets a new password, then revokes

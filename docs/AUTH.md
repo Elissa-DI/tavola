@@ -15,20 +15,38 @@ venue's owner creates staff.
 
 ## Provisioning flow
 
-1. Platform admin signs in and calls `POST /platform/venues` with the venue
-   details + owner email. The response includes a **one-time `temp_password`** —
-   relay it to the owner out of band.
-2. The owner signs in with the temp password. Their token carries
-   `must_change_password: true`; **every protected route returns 403** until they
-   call `POST /auth/change-password`. Allowed meanwhile: `me`, `logout`,
-   `change-password`.
-3. After changing the password the client should **refresh** (or re-login) to get
-   a token without the `must_change` flag.
-4. Owners/managers create staff the same way via `POST /users` (needs
-   `users.manage`); each staff member gets their own temp password (emailed) and
-   the same forced-change flow.
-5. If a temp password is left unchanged past `AUTH_TEMP_PASSWORD_GRACE` (default
-   72h), a reminder is emailed + posted in-app daily.
+Accounts are **always created by an admin** (platform admin for owners, owner/
+manager for staff). **No password is ever generated for a human to read or
+emailed.** The account is created with an unguessable random password nobody
+learns; the new user receives a **"set your password" link** (the reset
+mechanism) and chooses their own credential. This is strictly more secure than
+mailing a temporary password.
+
+1. Platform admin signs in and calls `POST /platform/venues` with a few core
+   details + owner email. The response returns the venue and owner (no password).
+   The owner is emailed a branded **set-password link** (valid for
+   `AUTH_INVITE_TOKEN_TTL`, default 72h).
+2. The owner clicks the link and sets a password via `POST /auth/reset-password`,
+   then signs in normally. (If the link lapses, they use **forgot-password** to
+   get a fresh one.)
+3. Owners/managers create staff via `POST /users` (needs `users.manage`); each
+   staff member is emailed the same set-password link.
+4. `must_change_password` remains as defence in depth: if an account ever logs in
+   while still flagged, **every protected route returns 403** until
+   `POST /auth/change-password` is called (allowed meanwhile: `me`, `logout`,
+   `change-password`). Setting a password via the link clears the flag.
+5. If an account is provisioned but the password is still unset past
+   `AUTH_TEMP_PASSWORD_GRACE` (default 72h), a reminder is emailed + posted
+   in-app daily.
+
+### Emails
+
+All transactional emails share one reusable, formal HTML layout
+(`internal/email`): a branded header, a body you compose from small helpers
+(heading / paragraph / **button** — links render as buttons, not bare anchors),
+and a footer with support email, location and website. The header/footer are
+driven by `BRAND_*` / `SUPPORT_EMAIL` props from config — change them without
+touching code, and no per-email template files are needed.
 
 ## Password reset
 

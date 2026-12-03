@@ -124,6 +124,13 @@ type EmailConfig struct {
 	Port     string
 	User     string
 	Password string
+
+	// Branding props shared by every email's header/footer.
+	BrandName    string
+	BrandTagLine string
+	SupportEmail string
+	Location     string
+	Website      string
 }
 
 // AuthConfig tunes credential lifecycle and abuse protection.
@@ -132,6 +139,7 @@ type AuthConfig struct {
 	LockDuration      time.Duration // how long a locked account stays locked
 	CaptchaAfter      int           // failed attempts (per ip+device) before a captcha is required
 	ResetTokenTTL     time.Duration // password reset token lifetime
+	InviteTokenTTL    time.Duration // set-password (invite) link lifetime
 	TempPasswordGrace time.Duration // age after which an unchanged temp password triggers reminders
 	AppBaseURL        string        // base URL used to build links in emails (e.g. reset links)
 }
@@ -219,12 +227,19 @@ func Load() (*Config, error) {
 			Port:     getEnv("SMTP_PORT", "1025"),
 			User:     getEnv("SMTP_USER", ""),
 			Password: getEnv("SMTP_PASSWORD", ""),
+
+			BrandName:    getEnv("BRAND_NAME", getEnv("APP_NAME", "Tavola")),
+			BrandTagLine: getEnv("BRAND_TAGLINE", ""),
+			SupportEmail: getEnv("SUPPORT_EMAIL", ""),
+			Location:     getEnv("BRAND_LOCATION", ""),
+			Website:      getEnv("BRAND_WEBSITE", ""),
 		},
 		Auth: AuthConfig{
 			MaxFailedLogins:   getEnvInt("AUTH_MAX_FAILED_LOGINS", 5),
 			LockDuration:      getEnvDuration("AUTH_LOCK_DURATION", 15*time.Minute),
 			CaptchaAfter:      getEnvInt("AUTH_CAPTCHA_AFTER", 2),
 			ResetTokenTTL:     getEnvDuration("AUTH_RESET_TOKEN_TTL", time.Hour),
+			InviteTokenTTL:    getEnvDuration("AUTH_INVITE_TOKEN_TTL", 72*time.Hour),
 			TempPasswordGrace: getEnvDuration("AUTH_TEMP_PASSWORD_GRACE", 3*24*time.Hour),
 			AppBaseURL:        getEnv("APP_BASE_URL", "http://localhost:8080"),
 		},
