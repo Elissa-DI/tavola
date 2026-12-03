@@ -2,9 +2,11 @@
 // respond via pkg/response. Handlers stay thin so logic is unit-testable.
 package handler
 
-// Handlers aggregates every feature handler. Add fields as features are built
-// (e.g. Auth *AuthHandler, Restaurant *RestaurantHandler) and wire them in the
-// composition root (cmd/api/main.go).
+// Handlers aggregates every feature handler. The composition root
+// (cmd/api/main.go) constructs the services and assembles this struct.
 type Handlers struct {
-	Health *HealthHandler
+	Health        *HealthHandler
+	Auth          *AuthHandler
+	Role          *RoleHandler
+	Notifications *NotificationHandler
 }

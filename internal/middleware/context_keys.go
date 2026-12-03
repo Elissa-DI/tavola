@@ -9,10 +9,14 @@ package middleware
 const (
 	// UserIDKey holds the authenticated user's UUID (string form).
 	UserIDKey = "user_id"
-	// UserRoleKey holds the authenticated user's role.
-	UserRoleKey = "user_role"
-	// RestaurantIDKey holds the tenant (restaurant) the request operates on.
-	RestaurantIDKey = "restaurant_id"
+	// VenueIDKey holds the tenant (venue) the request operates on.
+	VenueIDKey = "venue_id"
+	// SessionIDKey holds the authenticated session's UUID (string form).
+	SessionIDKey = "session_id"
+	// UserRolesKey holds the authenticated user's role names ([]string).
+	UserRolesKey = "user_roles"
+	// UserPermsKey holds the authenticated user's permission set (map[string]struct{}).
+	UserPermsKey = "user_perms"
 	// RequestIDKey holds a per-request correlation id.
 	RequestIDKey = "request_id"
 )

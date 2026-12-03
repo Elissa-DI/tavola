@@ -1,0 +1,54 @@
+package domain
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// NotificationChannel is a delivery channel.
+type NotificationChannel string
+
+const (
+	ChannelEmail NotificationChannel = "email"
+	ChannelSMS   NotificationChannel = "sms"
+	ChannelInApp NotificationChannel = "in_app"
+)
+
+// NotificationStatus is the delivery state of a notification record.
+type NotificationStatus string
+
+const (
+	NotifPending NotificationStatus = "pending"
+	NotifSent    NotificationStatus = "sent"
+	NotifFailed  NotificationStatus = "failed"
+)
+
+// Notification is a durable log entry for one dispatch on one channel.
+type Notification struct {
+	ID        uuid.UUID           `json:"id"`
+	VenueID   *uuid.UUID          `json:"venue_id,omitempty"`
+	UserID    *uuid.UUID          `json:"user_id,omitempty"`
+	Channel   NotificationChannel `json:"channel"`
+	Recipient string              `json:"recipient"`
+	Template  string              `json:"template"`
+	Subject   string              `json:"subject"`
+	Body      string              `json:"body"`
+	Status    NotificationStatus  `json:"status"`
+	Error     string              `json:"error,omitempty"`
+	Metadata  map[string]any      `json:"metadata,omitempty"`
+	CreatedAt time.Time           `json:"created_at"`
+	SentAt    *time.Time          `json:"sent_at,omitempty"`
+}
+
+// InAppNotification is an item in a user's in-app feed.
+type InAppNotification struct {
+	ID             uuid.UUID  `json:"id"`
+	NotificationID *uuid.UUID `json:"notification_id,omitempty"`
+	VenueID        uuid.UUID  `json:"venue_id"`
+	UserID         uuid.UUID  `json:"user_id"`
+	Title          string     `json:"title"`
+	Body           string     `json:"body"`
+	ReadAt         *time.Time `json:"read_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+}

@@ -7,9 +7,17 @@ import (
 	"github.com/Elissa-DI/tavola/config"
 )
 
-// Preset applies a tuned global middleware stack to the engine and returns a
-// SessionManager for route groups to use with EnhancedAuth.
-type Preset func(r *gin.Engine, cfg *config.Config, rdb *redis.Client) *SessionManager
+// Deps are the runtime dependencies the middleware stack wires in. Any field
+// may be nil; the stack degrades accordingly.
+type Deps struct {
+	Redis    *redis.Client
+	Audit    AuditRecorder
+	Sessions SessionStore
+}
+
+// Preset applies a tuned global middleware stack and returns a SessionManager
+// for secure route groups to use with EnhancedAuth.
+type Preset func(r *gin.Engine, cfg *config.Config, deps Deps) *SessionManager
 
 // applyBase wires the always-on P0 stack in the correct outer→inner order.
 func applyBase(r *gin.Engine, cfg *config.Config) {
@@ -21,32 +29,30 @@ func applyBase(r *gin.Engine, cfg *config.Config) {
 }
 
 // DevelopmentPreset: P0 + audit, no heavy inspection. Redis optional.
-func DevelopmentPreset(r *gin.Engine, cfg *config.Config, rdb *redis.Client) *SessionManager {
+func DevelopmentPreset(r *gin.Engine, cfg *config.Config, deps Deps) *SessionManager {
 	applyBase(r, cfg)
-	r.Use(AuditLogger(cfg))
-	return NewSessionManager(rdb, cfg)
+	r.Use(AuditLogger(deps.Audit))
+	return NewSessionManager(deps.Sessions, cfg)
 }
 
 // ProductionPreset: full stack including SQLi scanning and audit.
-func ProductionPreset(r *gin.Engine, cfg *config.Config, rdb *redis.Client) *SessionManager {
+func ProductionPreset(r *gin.Engine, cfg *config.Config, deps Deps) *SessionManager {
 	applyBase(r, cfg)
 	r.Use(SQLInjection(cfg))
-	r.Use(AuditLogger(cfg))
-	return NewSessionManager(rdb, cfg)
+	r.Use(AuditLogger(deps.Audit))
+	return NewSessionManager(deps.Sessions, cfg)
 }
 
 // MinimalPreset: P0 only. For tests and lightweight deployments.
-func MinimalPreset(r *gin.Engine, cfg *config.Config, rdb *redis.Client) *SessionManager {
+func MinimalPreset(r *gin.Engine, cfg *config.Config, deps Deps) *SessionManager {
 	applyBase(r, cfg)
-	return NewSessionManager(rdb, cfg)
+	return NewSessionManager(deps.Sessions, cfg)
 }
 
 // SelectPreset chooses a preset by environment name.
 func SelectPreset(env string) Preset {
 	switch env {
-	case config.EnvProduction:
-		return ProductionPreset
-	case config.EnvStaging:
+	case config.EnvProduction, config.EnvStaging:
 		return ProductionPreset
 	default:
 		return DevelopmentPreset

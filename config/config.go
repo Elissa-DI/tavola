@@ -29,6 +29,7 @@ type Config struct {
 	JWT    JWTConfig
 	CORS   CORSConfig
 	AI     AIConfig
+	Email  EmailConfig
 }
 
 // AppConfig holds general application settings.
@@ -111,6 +112,17 @@ type AIConfig struct {
 	Model   string
 }
 
+// EmailConfig holds email delivery settings. When UseSMTP is false a log-only
+// sender is used (development).
+type EmailConfig struct {
+	UseSMTP  bool
+	From     string
+	Host     string
+	Port     string
+	User     string
+	Password string
+}
+
 // devDefaultSecret is the throwaway JWT secret used in development. The app
 // refuses to boot in production if this value is still in use.
 const devDefaultSecret = "dev-insecure-change-me"
@@ -169,6 +181,14 @@ func Load() (*Config, error) {
 			Enabled: getEnvBool("AI_ENABLED", false),
 			APIKey:  getEnv("AI_API_KEY", ""),
 			Model:   getEnv("AI_MODEL", "claude-opus-4-8"),
+		},
+		Email: EmailConfig{
+			UseSMTP:  getEnvBool("EMAIL_USE_SMTP", false),
+			From:     getEnv("EMAIL_FROM", "no-reply@tavola.local"),
+			Host:     getEnv("SMTP_HOST", "localhost"),
+			Port:     getEnv("SMTP_PORT", "1025"),
+			User:     getEnv("SMTP_USER", ""),
+			Password: getEnv("SMTP_PASSWORD", ""),
 		},
 	}
 

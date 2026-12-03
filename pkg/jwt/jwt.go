@@ -21,12 +21,16 @@ const (
 // ErrInvalidToken is returned when a token fails validation.
 var ErrInvalidToken = errors.New("invalid token")
 
-// Claims are the typed JWT claims used across the app.
+// Claims are the typed JWT claims used across the app. Access tokens carry the
+// resolved roles and permissions so the auth middleware needs no per-request DB
+// lookup; changes take effect on the next token refresh (short access TTL).
 type Claims struct {
-	UserID       uuid.UUID `json:"uid"`
-	RestaurantID uuid.UUID `json:"rid,omitempty"`
-	Role         string    `json:"role"`
-	Type         TokenType `json:"typ"`
+	UserID    uuid.UUID `json:"uid"`
+	VenueID   uuid.UUID `json:"vid,omitempty"`
+	SessionID uuid.UUID `json:"sid,omitempty"`
+	Roles     []string  `json:"roles,omitempty"`
+	Perms     []string  `json:"perms,omitempty"`
+	Type      TokenType `json:"typ"`
 	jwt.RegisteredClaims
 }
 
@@ -48,27 +52,25 @@ func NewManager(secret, issuer string, accessTTL, refreshTTL time.Duration) *Man
 	}
 }
 
-// Generate creates a signed token of the given type.
-func (m *Manager) Generate(userID, restaurantID uuid.UUID, role string, typ TokenType) (string, error) {
+// Generate creates a signed token from the given claims. The caller sets
+// UserID, VenueID, SessionID, Roles, Perms and Type; this method stamps the
+// registered claims (issuer, subject, id, iat, exp) based on the token type.
+func (m *Manager) Generate(c Claims) (string, error) {
 	ttl := m.accessTTL
-	if typ == RefreshToken {
+	if c.Type == RefreshToken {
 		ttl = m.refreshTTL
+		// Refresh tokens stay minimal: no roles/perms baked in.
+		c.Roles, c.Perms = nil, nil
 	}
 	now := time.Now()
-	claims := Claims{
-		UserID:       userID,
-		RestaurantID: restaurantID,
-		Role:         role,
-		Type:         typ,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    m.issuer,
-			Subject:   userID.String(),
-			ID:        uuid.NewString(),
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
-		},
+	c.RegisteredClaims = jwt.RegisteredClaims{
+		Issuer:    m.issuer,
+		Subject:   c.UserID.String(),
+		ID:        uuid.NewString(),
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(m.secret)
 }
 
 // Validate parses and verifies a token, returning its claims.

@@ -5,6 +5,9 @@
 //	@version		0.1.0
 //	@description	Modular, multi-tenant hospitality platform API.
 //	@BasePath		/api/v1
+//	@securityDefinitions.apikey	BearerAuth
+//	@in				header
+//	@name			Authorization
 package main
 
 import (
@@ -18,9 +21,16 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/Elissa-DI/tavola/config"
+	"github.com/Elissa-DI/tavola/internal/email"
 	"github.com/Elissa-DI/tavola/internal/handler"
+	"github.com/Elissa-DI/tavola/internal/middleware"
+	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository/postgres"
+	"github.com/Elissa-DI/tavola/internal/seed"
 	"github.com/Elissa-DI/tavola/internal/server"
+	"github.com/Elissa-DI/tavola/internal/service"
+	"github.com/Elissa-DI/tavola/internal/sms"
+	"github.com/Elissa-DI/tavola/pkg/jwt"
 	"github.com/Elissa-DI/tavola/pkg/logger"
 	rediswrap "github.com/Elissa-DI/tavola/pkg/redis"
 )
@@ -36,11 +46,10 @@ func main() {
 	logger.Init(cfg.App.Env)
 	log.Info().Str("app", cfg.App.Name).Str("env", cfg.App.Env).Msg("starting api")
 
-	// Root context cancelled on SIGINT/SIGTERM.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// 3. Database (feature-flagged; API still boots for /health when disabled).
+	// 3. Database (feature-flagged).
 	var db *pgxpool.Pool
 	if cfg.DB.Enabled {
 		db, err = postgres.Connect(ctx, cfg.DB)
@@ -52,25 +61,67 @@ func main() {
 			log.Fatal().Err(err).Msg("migrations failed")
 		}
 	} else {
-		log.Warn().Msg("DB_ENABLED=false — running without a database")
+		log.Warn().Msg("DB_ENABLED=false — running without a database (only /health is served)")
 	}
 
-	// 4. Redis (feature-flagged; dependent middleware degrades gracefully).
+	// 4. Redis (feature-flagged). A connect failure is non-fatal: the dependent
+	//    middleware (rate limit, idempotency) fails open, so the API stays up.
 	var rdb *redis.Client
 	rdb, err = rediswrap.Connect(ctx, cfg.Redis)
-	if err != nil {
-		log.Fatal().Err(err).Msg("redis connect failed")
-	}
-	if rdb != nil {
+	switch {
+	case err != nil:
+		log.Error().Err(err).Msg("REDIS_ENABLED=true but connect failed — continuing with Redis-backed features degraded (fail-open)")
+		rdb = nil
+	case rdb != nil:
 		defer func() { _ = rdb.Close() }()
-	} else {
-		log.Warn().Msg("REDIS_ENABLED=false — rate limiting/sessions/idempotency degrade (fail-open)")
+		log.Info().Msg("connected to redis")
+	default:
+		log.Warn().Msg("REDIS_ENABLED=false — rate limiting/idempotency degrade (fail-open)")
 	}
 
 	// 5. Dependency injection.
-	//    repositories(db) → services(repos) → handlers(services).
-	h := &handler.Handlers{
-		Health: handler.NewHealthHandler(db, rdb),
+	h := &handler.Handlers{Health: handler.NewHealthHandler(db, rdb)}
+	deps := middleware.Deps{Redis: rdb}
+
+	if db != nil {
+		store := postgres.NewStore(db)
+
+		// Repositories.
+		venueRepo := postgres.NewVenueRepo(store)
+		userRepo := postgres.NewUserRepo(store)
+		roleRepo := postgres.NewRoleRepo(store)
+		permRepo := postgres.NewPermissionRepo(store)
+		sessionRepo := postgres.NewSessionRepo(store)
+		auditRepo := postgres.NewAuditRepo(store)
+		notifRepo := postgres.NewNotificationRepo(store)
+
+		// Seed the permission catalog (idempotent).
+		if err := seed.Permissions(ctx, permRepo); err != nil {
+			log.Fatal().Err(err).Msg("permission seed failed")
+		}
+
+		// Delivery: email + SMS senders → reusable notification dispatcher.
+		var emailSender email.Sender = email.NewLogSender()
+		if cfg.Email.UseSMTP {
+			emailSender = email.NewSMTPSender(cfg.Email.Host, cfg.Email.Port, cfg.Email.User, cfg.Email.Password, cfg.Email.From)
+		}
+		dispatcher := notification.NewDispatcher(emailSender, sms.NewLogSender(), notifRepo)
+
+		// Services.
+		jwtMgr := jwt.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL, cfg.JWT.RefreshTTL)
+		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, store, jwtMgr, cfg)
+		roleSvc := service.NewRoleService(roleRepo)
+		notifSvc := service.NewNotificationService(notifRepo, dispatcher)
+		auditSvc := service.NewAuditService(auditRepo)
+
+		// Handlers.
+		h.Auth = handler.NewAuthHandler(authSvc)
+		h.Role = handler.NewRoleHandler(roleSvc)
+		h.Notifications = handler.NewNotificationHandler(notifSvc)
+
+		// Middleware deps that require the DB.
+		deps.Audit = auditSvc
+		deps.Sessions = sessionRepo
 	}
 
 	// 6. Router + middleware preset.
@@ -78,7 +129,7 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	router := gin.New()
-	handler.SetupRoutes(router, h, cfg, rdb)
+	handler.SetupRoutes(router, h, cfg, deps)
 
 	// 7. Serve with graceful shutdown.
 	srv := server.New(cfg, router)

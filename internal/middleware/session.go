@@ -1,49 +1,50 @@
 package middleware
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
+	"github.com/google/uuid"
 
 	"github.com/Elissa-DI/tavola/config"
+	"github.com/Elissa-DI/tavola/pkg/jwt"
+	"github.com/Elissa-DI/tavola/pkg/response"
 )
 
-// SessionManager provides server-side session tracking so tokens can be
-// revoked (logout, password change, admin kill). Backed by Redis.
-//
-// STUB: replace with your real implementation. The zero behavior treats every
-// non-revoked token as valid.
+// SessionStore reports whether a session is still active (not revoked/expired).
+// Implemented by the session repository. Nil disables revocation checks.
+type SessionStore interface {
+	IsActive(ctx context.Context, sessionID uuid.UUID) (bool, error)
+}
+
+// SessionManager backs server-side session validation so access tokens can be
+// revoked (logout, password change, admin kill).
 type SessionManager struct {
-	rdb *redis.Client
-	cfg *config.Config
+	store SessionStore
+	cfg   *config.Config
 }
 
-// NewSessionManager constructs a SessionManager. rdb may be nil (Redis disabled).
-func NewSessionManager(rdb *redis.Client, cfg *config.Config) *SessionManager {
-	return &SessionManager{rdb: rdb, cfg: cfg}
+// NewSessionManager constructs a SessionManager. store may be nil.
+func NewSessionManager(store SessionStore, cfg *config.Config) *SessionManager {
+	return &SessionManager{store: store, cfg: cfg}
 }
 
-// IsRevoked reports whether a session/token id has been revoked. With Redis
-// unavailable it fails open (returns false) so the API stays up.
-func (s *SessionManager) IsRevoked(_ *gin.Context, _ string) bool {
-	// TODO: check a Redis revocation set keyed by jti/session id.
-	return false
-}
-
-// EnhancedAuth runs JWT validation (fail-closed) and then a server-side session
-// revocation check (fail-open if Redis is down). [P1]
+// EnhancedAuth runs JWT validation (fail-closed) and then a session revocation
+// check. The revocation layer fails OPEN: if the store errors, the request is
+// allowed (the short-lived JWT remains the primary gate); only an explicitly
+// revoked/expired session is rejected. [P1]
 func EnhancedAuth(cfg *config.Config, sm *SessionManager) gin.HandlerFunc {
-	jwtAuth := Auth(cfg)
+	mgr := jwt.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL, cfg.JWT.RefreshTTL)
 	return func(c *gin.Context) {
-		jwtAuth(c)
-		if c.IsAborted() {
+		claims := authenticate(c, mgr)
+		if claims == nil {
 			return
 		}
-		if sm != nil {
-			if uid, ok := c.Get(UserIDKey); ok {
-				if sm.IsRevoked(c, uid.(string)) {
-					c.AbortWithStatus(401)
-					return
-				}
+		if sm != nil && sm.store != nil && claims.SessionID != uuid.Nil {
+			active, err := sm.store.IsActive(c.Request.Context(), claims.SessionID)
+			if err == nil && !active {
+				response.Unauthorized(c, "session has been revoked")
+				return
 			}
 		}
 		c.Next()
