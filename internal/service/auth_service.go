@@ -24,6 +24,12 @@ import (
 // (constant-time login). The plaintext is irrelevant and never used.
 var dummyHash, _ = hash.Password("timing-equalizer-value-not-a-credential")
 
+// MFAVerifier checks a login-time second factor for a user. Implemented by
+// MFAService; nil disables MFA handling.
+type MFAVerifier interface {
+	VerifyCode(ctx context.Context, user *domain.User, code string) (bool, error)
+}
+
 // AuthService handles venue-user login, token refresh, logout and the password
 // lifecycle (change, forgot, reset). Venue onboarding lives in VenueService.
 type AuthService struct {
@@ -33,6 +39,7 @@ type AuthService struct {
 	sessions repository.SessionRepository
 	resets   repository.PasswordResetRepository
 	inviter  *Inviter
+	mfa      MFAVerifier
 	jwt      *jwt.Manager
 	cfg      *config.Config
 }
@@ -45,23 +52,26 @@ func NewAuthService(
 	sessions repository.SessionRepository,
 	resets repository.PasswordResetRepository,
 	inviter *Inviter,
+	mfa MFAVerifier,
 	jwtMgr *jwt.Manager,
 	cfg *config.Config,
 ) *AuthService {
 	return &AuthService{
 		venues: venues, users: users, roles: roles, sessions: sessions,
-		resets: resets, inviter: inviter, jwt: jwtMgr, cfg: cfg,
+		resets: resets, inviter: inviter, mfa: mfa, jwt: jwtMgr, cfg: cfg,
 	}
 }
 
 // AuthResult carries issued tokens and the authenticated principal.
 type AuthResult struct {
-	AccessToken        string        `json:"access_token"`
-	RefreshToken       string        `json:"refresh_token"`
-	ExpiresIn          int           `json:"expires_in"` // access token lifetime, seconds
-	MustChangePassword bool          `json:"must_change_password"`
-	User               *domain.User  `json:"user"`
-	Venue              *domain.Venue `json:"venue"`
+	AccessToken        string        `json:"access_token,omitempty"`
+	RefreshToken       string        `json:"refresh_token,omitempty"`
+	ExpiresIn          int           `json:"expires_in,omitempty"` // access token lifetime, seconds
+	MustChangePassword bool          `json:"must_change_password,omitempty"`
+	MFARequired        bool          `json:"mfa_required,omitempty"`
+	MFAToken           string        `json:"mfa_token,omitempty"` // exchange with a code to finish login
+	User               *domain.User  `json:"user,omitempty"`
+	Venue              *domain.Venue `json:"venue,omitempty"`
 }
 
 // Login authenticates a user within a venue (by slug) and issues tokens. It
@@ -93,6 +103,53 @@ func (s *AuthService) Login(ctx context.Context, venueSlug, email, password, ua,
 		return nil, domain.ErrInvalidCreds
 	}
 	_ = s.users.ResetLoginState(ctx, user.ID)
+	return s.completeLogin(ctx, user, venue, ua, ip)
+}
+
+// completeLogin issues tokens, unless MFA is enabled — then it returns a
+// short-lived MFA challenge token to be exchanged (with a code) via MFAVerify.
+func (s *AuthService) completeLogin(ctx context.Context, user *domain.User, venue *domain.Venue, ua, ip string) (*AuthResult, error) {
+	if user.MFAEnabled && s.mfa != nil {
+		tok, err := s.jwt.Generate(jwt.Claims{UserID: user.ID, VenueID: venue.ID, Type: jwt.MFAToken})
+		if err != nil {
+			return nil, err
+		}
+		return &AuthResult{MFARequired: true, MFAToken: tok}, nil
+	}
+	return s.issue(ctx, user, venue, ua, ip)
+}
+
+// CompleteLogin is the public entry used by federated sign-in once a provider
+// identity has been verified and mapped to a venue user.
+func (s *AuthService) CompleteLogin(ctx context.Context, user *domain.User, venue *domain.Venue, ua, ip string) (*AuthResult, error) {
+	return s.completeLogin(ctx, user, venue, ua, ip)
+}
+
+// MFAVerify exchanges an MFA challenge token plus a valid code (TOTP or recovery)
+// for a real token pair, completing a login that required a second factor.
+func (s *AuthService) MFAVerify(ctx context.Context, mfaToken, code, ua, ip string) (*AuthResult, error) {
+	claims, err := s.jwt.Validate(mfaToken)
+	if err != nil || claims.Type != jwt.MFAToken {
+		return nil, domain.ErrUnauthorized
+	}
+	venue, err := s.venues.GetByID(ctx, claims.VenueID)
+	if err != nil {
+		return nil, domain.ErrUnauthorized
+	}
+	user, err := s.users.GetByID(ctx, claims.VenueID, claims.UserID)
+	if err != nil {
+		return nil, domain.ErrUnauthorized
+	}
+	if s.mfa == nil {
+		return nil, domain.ErrMFANotEnabled
+	}
+	ok, err := s.mfa.VerifyCode(ctx, user, code)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, domain.ErrMFAInvalid
+	}
 	return s.issue(ctx, user, venue, ua, ip)
 }
 
@@ -218,6 +275,9 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 	if err := s.users.SetPassword(ctx, tok.UserID, pwHash, false); err != nil {
 		return err
 	}
+	// Completing a reset/invite proves control of the mailbox the link was sent
+	// to, so we can treat the address as verified.
+	_ = s.users.SetEmailVerified(ctx, tok.UserID)
 	_ = s.resets.MarkUsed(ctx, tok.ID)
 	_ = s.resets.DeleteForUser(ctx, tok.UserID)
 	return s.sessions.RevokeAllForUser(ctx, tok.UserID)

@@ -30,11 +30,14 @@ func NewReminderService(users repository.UserRepository, notifier notification.N
 }
 
 // RunTempPasswordReminders finds accounts whose temporary password is still
-// unchanged past the grace window and sends each a reminder. Returns the number
-// of reminders dispatched.
+// unchanged past the grace window and sends each a reminder. Sends are throttled
+// so a given account is nudged at most once per reminder interval and never more
+// than the configured cap. Returns the number of reminders dispatched.
 func (s *ReminderService) RunTempPasswordReminders(ctx context.Context) (int, error) {
-	cutoff := time.Now().Add(-s.cfg.Auth.TempPasswordGrace)
-	users, err := s.users.StaleTempPasswords(ctx, cutoff)
+	now := time.Now()
+	cutoff := now.Add(-s.cfg.Auth.TempPasswordGrace)
+	remindedBefore := now.Add(-s.cfg.Auth.TempPasswordReminderInterval)
+	users, err := s.users.StaleTempPasswords(ctx, cutoff, remindedBefore, s.cfg.Auth.TempPasswordMaxReminders)
 	if err != nil {
 		return 0, err
 	}
@@ -67,6 +70,11 @@ func (s *ReminderService) RunTempPasswordReminders(ctx context.Context) (int, er
 		}); err != nil {
 			log.Warn().Err(err).Str("user", u.ID.String()).Msg("temp-password reminder failed")
 			continue
+		}
+		// Record the send so the next run spaces the following nudge and the cap
+		// is enforced. A failure here only risks an earlier re-send, not a storm.
+		if err := s.users.RecordTempPasswordReminder(ctx, u.ID); err != nil {
+			log.Warn().Err(err).Str("user", u.ID.String()).Msg("recording temp-password reminder failed")
 		}
 		sent++
 	}

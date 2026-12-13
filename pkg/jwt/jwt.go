@@ -16,6 +16,9 @@ type TokenType string
 const (
 	AccessToken  TokenType = "access"
 	RefreshToken TokenType = "refresh"
+	// MFAToken is a short-lived token issued after the password step when MFA is
+	// required; it is exchanged (with a valid code) for a real token pair.
+	MFAToken TokenType = "mfa"
 )
 
 // ErrInvalidToken is returned when a token fails validation.
@@ -63,9 +66,14 @@ func NewManager(secret, issuer string, accessTTL, refreshTTL time.Duration) *Man
 // registered claims (issuer, subject, id, iat, exp) based on the token type.
 func (m *Manager) Generate(c Claims) (string, error) {
 	ttl := m.accessTTL
-	if c.Type == RefreshToken {
+	switch c.Type {
+	case RefreshToken:
 		ttl = m.refreshTTL
 		// Refresh tokens stay minimal: no roles/perms baked in.
+		c.Roles, c.Perms = nil, nil
+	case MFAToken:
+		// Short window to complete the second factor.
+		ttl = 5 * time.Minute
 		c.Roles, c.Perms = nil, nil
 	}
 	now := time.Now()

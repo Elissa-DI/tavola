@@ -83,6 +83,16 @@ func respondError(c *gin.Context, err error) {
 		response.Forbidden(c, "password change required")
 	case errors.Is(err, domain.ErrUnauthorized), errors.Is(err, domain.ErrTokenExpired):
 		response.Unauthorized(c, "unauthorized")
+	case errors.Is(err, domain.ErrMFAInvalid):
+		response.Unauthorized(c, "invalid or expired code")
+	case errors.Is(err, domain.ErrMFARequired):
+		response.Unauthorized(c, "multi-factor authentication required")
+	case errors.Is(err, domain.ErrMFAAlreadyEnabled):
+		response.Conflict(c, "multi-factor authentication is already enabled")
+	case errors.Is(err, domain.ErrMFANotEnabled):
+		response.UnprocessableEntity(c, "multi-factor authentication is not enabled", nil)
+	case errors.Is(err, domain.ErrIdentityLinked):
+		response.Conflict(c, "this identity is already linked to another account")
 	case errors.Is(err, domain.ErrForbidden):
 		response.Forbidden(c, "forbidden")
 	case errors.Is(err, domain.ErrModuleDisabled):

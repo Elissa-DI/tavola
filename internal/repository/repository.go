@@ -50,8 +50,42 @@ type UserRepository interface {
 	// SoftDelete marks the account deleted and disabled (reversible step).
 	SoftDelete(ctx context.Context, venueID, id uuid.UUID) error
 	// StaleTempPasswords returns active users whose temporary password is still
-	// unchanged and whose account was created before the cutoff (reminder job).
-	StaleTempPasswords(ctx context.Context, createdBefore time.Time) ([]domain.User, error)
+	// unchanged, whose account predates createdBefore, that are under maxReminders
+	// nudges, and that were last reminded before remindedBefore (reminder job).
+	StaleTempPasswords(ctx context.Context, createdBefore, remindedBefore time.Time, maxReminders int) ([]domain.User, error)
+	// RecordTempPasswordReminder bumps the reminder counter and send timestamp.
+	RecordTempPasswordReminder(ctx context.Context, id uuid.UUID) error
+
+	// SetMFASecret stores the encrypted TOTP seed (enrollment, pre-confirm).
+	SetMFASecret(ctx context.Context, id uuid.UUID, secretEnc string) error
+	// SetMFAEnabled activates or deactivates MFA (deactivation clears the seed).
+	SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool) error
+	// SetEmailVerified marks the account's email as verified.
+	SetEmailVerified(ctx context.Context, id uuid.UUID) error
+}
+
+// MFARecoveryRepository persists one-time MFA recovery codes (hashed).
+type MFARecoveryRepository interface {
+	ReplaceForUser(ctx context.Context, userID uuid.UUID, codeHashes []string) error
+	ConsumeByHash(ctx context.Context, userID uuid.UUID, codeHash string) (bool, error)
+	CountActive(ctx context.Context, userID uuid.UUID) (int, error)
+	DeleteForUser(ctx context.Context, userID uuid.UUID) error
+}
+
+// UserIdentityRepository persists third-party sign-in links.
+type UserIdentityRepository interface {
+	Create(ctx context.Context, i *domain.UserIdentity) error
+	GetByProviderSubject(ctx context.Context, provider, subject string) (*domain.UserIdentity, error)
+	ListByUser(ctx context.Context, userID uuid.UUID) ([]domain.UserIdentity, error)
+	DeleteByProviderForUser(ctx context.Context, userID uuid.UUID, provider string) error
+}
+
+// EmailVerificationRepository persists single-use email verification tokens.
+type EmailVerificationRepository interface {
+	Create(ctx context.Context, t *domain.EmailVerificationToken) error
+	GetByHash(ctx context.Context, tokenHash string) (*domain.EmailVerificationToken, error)
+	MarkUsed(ctx context.Context, id uuid.UUID) error
+	DeleteForUser(ctx context.Context, userID uuid.UUID) error
 }
 
 // PasswordResetRepository persists single-use password reset tokens (hashed).

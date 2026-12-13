@@ -22,6 +22,15 @@ var (
 	ErrMustChangePassword = errors.New("password change required")
 	// ErrCaptchaRequired signals the client must solve a captcha and retry.
 	ErrCaptchaRequired = errors.New("captcha required")
+	// ErrMFARequired signals the password step passed but a second factor is needed.
+	ErrMFARequired = errors.New("mfa required")
+	// ErrMFAInvalid signals a wrong/expired MFA or recovery code.
+	ErrMFAInvalid = errors.New("invalid mfa code")
+	// ErrMFAAlreadyEnabled / ErrMFANotEnabled guard enrollment state.
+	ErrMFAAlreadyEnabled = errors.New("mfa already enabled")
+	ErrMFANotEnabled     = errors.New("mfa not enabled")
+	// ErrIdentityLinked signals a provider identity is already linked elsewhere.
+	ErrIdentityLinked = errors.New("identity already linked to another account")
 
 	// Tenancy & subscription
 	ErrTenantMismatch = errors.New("resource belongs to another tenant")

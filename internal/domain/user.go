@@ -32,6 +32,16 @@ type User struct {
 	FailedLoginCount   int        `json:"-"`
 	LockedUntil        *time.Time `json:"locked_until,omitempty"`
 	InvitedBy          *uuid.UUID `json:"invited_by,omitempty"`
+
+	// MFA & verification.
+	MFAEnabled      bool       `json:"mfa_enabled"`
+	MFASecretEnc    string     `json:"-"` // AES-GCM encrypted TOTP seed
+	EmailVerified   bool       `json:"email_verified"`
+	EmailVerifiedAt *time.Time `json:"email_verified_at,omitempty"`
+
+	// Set-password reminder throttle (temporary-password accounts only).
+	TempPWReminderCount int        `json:"-"`
+	TempPWReminderAt    *time.Time `json:"-"`
 }
 
 // IsLocked reports whether the account is currently under a failed-login lock.

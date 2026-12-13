@@ -57,6 +57,16 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 		auth.POST("/refresh", h.Auth.Refresh)
 		auth.POST("/forgot-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.ForgotPassword)
 		auth.POST("/reset-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.ResetPassword)
+		// Second-factor exchange: finishes a login that returned an MFA challenge.
+		auth.POST("/mfa/verify", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.MFAVerify)
+		// Email verification is consumed by a public token link.
+		if h.Verification != nil {
+			auth.POST("/verify-email", h.Verification.Confirm)
+		}
+		// Federated sign-in (Google/Apple), wired only when a provider is configured.
+		if h.OAuth != nil {
+			auth.POST("/oauth/signin", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.OAuth.SignIn)
+		}
 	}
 
 	// --- Venue authenticated (JWT + session revocation) ---
@@ -73,6 +83,25 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 		gated := secured.Group("")
 		gated.Use(middleware.RequirePasswordChanged())
 		{
+			// MFA enrollment & management for the signed-in user.
+			if h.MFA != nil {
+				gated.GET("/auth/mfa", h.MFA.Status)
+				gated.POST("/auth/mfa/setup", h.MFA.Setup)
+				gated.POST("/auth/mfa/confirm", h.MFA.Confirm)
+				gated.DELETE("/auth/mfa", h.MFA.Disable)
+				gated.POST("/auth/mfa/recovery-codes", h.MFA.RegenerateRecoveryCodes)
+			}
+			// Email verification request (consumption is public, above).
+			if h.Verification != nil {
+				gated.POST("/auth/verify-email/send", h.Verification.Send)
+			}
+			// Linked third-party identities for the signed-in user.
+			if h.OAuth != nil {
+				gated.GET("/auth/oauth/identities", h.OAuth.ListIdentities)
+				gated.POST("/auth/oauth/identities", h.OAuth.LinkIdentity)
+				gated.DELETE("/auth/oauth/identities/:provider", h.OAuth.UnlinkIdentity)
+			}
+
 			gated.GET("/me/notifications", h.Notifications.Feed)
 			gated.POST("/me/notifications/:id/read", h.Notifications.MarkRead)
 

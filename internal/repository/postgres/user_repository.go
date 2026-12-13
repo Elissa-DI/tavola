@@ -22,6 +22,8 @@ var _ repository.UserRepository = (*UserRepo)(nil)
 
 const userCols = `id, venue_id, email, password_hash, first_name, last_name, status,
 	must_change_password, password_changed_at, failed_login_count, locked_until, invited_by,
+	mfa_enabled, mfa_secret_enc, email_verified, email_verified_at,
+	temp_pw_reminder_count, temp_pw_reminder_at,
 	created_at, updated_at, deleted_at`
 
 func (r *UserRepo) Create(ctx context.Context, u *domain.User) error {
@@ -121,6 +123,29 @@ func (r *UserRepo) Lock(ctx context.Context, id uuid.UUID, until time.Time) erro
 	return err
 }
 
+func (r *UserRepo) SetMFASecret(ctx context.Context, id uuid.UUID, secretEnc string) error {
+	_, err := r.q(ctx).Exec(ctx,
+		`UPDATE users SET mfa_secret_enc=$2, updated_at=now() WHERE id=$1`, id, secretEnc)
+	return err
+}
+
+func (r *UserRepo) SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool) error {
+	q := `UPDATE users SET mfa_enabled=$2, updated_at=now() WHERE id=$1`
+	if !enabled {
+		q = `UPDATE users SET mfa_enabled=false, mfa_secret_enc='', updated_at=now() WHERE id=$1`
+		_, err := r.q(ctx).Exec(ctx, q, id)
+		return err
+	}
+	_, err := r.q(ctx).Exec(ctx, q, id, enabled)
+	return err
+}
+
+func (r *UserRepo) SetEmailVerified(ctx context.Context, id uuid.UUID) error {
+	_, err := r.q(ctx).Exec(ctx,
+		`UPDATE users SET email_verified=true, email_verified_at=now(), updated_at=now() WHERE id=$1`, id)
+	return err
+}
+
 func (r *UserRepo) SoftDelete(ctx context.Context, venueID, id uuid.UUID) error {
 	ct, err := r.q(ctx).Exec(ctx, `
 		UPDATE users SET deleted_at=now(), status=$3, updated_at=now()
@@ -135,11 +160,17 @@ func (r *UserRepo) SoftDelete(ctx context.Context, venueID, id uuid.UUID) error 
 	return nil
 }
 
-func (r *UserRepo) StaleTempPasswords(ctx context.Context, createdBefore time.Time) ([]domain.User, error) {
+func (r *UserRepo) StaleTempPasswords(ctx context.Context, createdBefore, remindedBefore time.Time, maxReminders int) ([]domain.User, error) {
+	// Due when: temp password still unchanged, account old enough, under the
+	// reminder cap, and either never reminded or last reminded before the
+	// interval cutoff. Spacing is best-effort — a run that finds it due sends it.
 	rows, err := r.q(ctx).Query(ctx, `SELECT `+userCols+` FROM users
 		WHERE must_change_password = true AND deleted_at IS NULL
-		  AND status <> $1 AND created_at < $2 ORDER BY created_at`,
-		domain.UserDisabled, createdBefore)
+		  AND status <> $1 AND created_at < $2
+		  AND temp_pw_reminder_count < $3
+		  AND (temp_pw_reminder_at IS NULL OR temp_pw_reminder_at < $4)
+		ORDER BY created_at`,
+		domain.UserDisabled, createdBefore, maxReminders, remindedBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +184,16 @@ func (r *UserRepo) StaleTempPasswords(ctx context.Context, createdBefore time.Ti
 		out = append(out, *u)
 	}
 	return out, rows.Err()
+}
+
+// RecordTempPasswordReminder bumps the reminder counter and stamps the send time
+// so the next run spaces the following nudge and the cap is enforced.
+func (r *UserRepo) RecordTempPasswordReminder(ctx context.Context, userID uuid.UUID) error {
+	_, err := r.q(ctx).Exec(ctx, `UPDATE users
+		SET temp_pw_reminder_count = temp_pw_reminder_count + 1,
+		    temp_pw_reminder_at = now(), updated_at = now()
+		WHERE id = $1`, userID)
+	return err
 }
 
 func (r *UserRepo) scanOne(ctx context.Context, where string, args ...any) (*domain.User, error) {
@@ -174,6 +215,8 @@ func scanUser(s scanner) (*domain.User, error) {
 	err := s.Scan(&u.ID, &u.VenueID, &u.Email, &u.PasswordHash, &u.FirstName,
 		&u.LastName, &u.Status, &u.MustChangePassword, &u.PasswordChangedAt,
 		&u.FailedLoginCount, &u.LockedUntil, &u.InvitedBy,
+		&u.MFAEnabled, &u.MFASecretEnc, &u.EmailVerified, &u.EmailVerifiedAt,
+		&u.TempPWReminderCount, &u.TempPWReminderAt,
 		&u.CreatedAt, &u.UpdatedAt, &u.DeletedAt)
 	if err != nil {
 		return nil, err

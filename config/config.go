@@ -33,7 +33,29 @@ type Config struct {
 	Auth     AuthConfig
 	Platform PlatformConfig
 	Captcha  CaptchaConfig
+	MFA      MFAConfig
+	OAuth    OAuthConfig
 }
+
+// MFAConfig holds secrets for multi-factor auth. EncryptionKey protects TOTP
+// seeds at rest; it must be strong and stable (rotating it invalidates all
+// enrolled secrets). Leave it empty to disable MFA wiring.
+type MFAConfig struct {
+	EncryptionKey string
+}
+
+// Enabled reports whether MFA can be wired (an encryption key is present).
+func (m MFAConfig) Enabled() bool { return m.EncryptionKey != "" }
+
+// OAuthConfig holds third-party sign-in client IDs. The backend verifies ID
+// tokens minted for these audiences; a provider with an empty client ID is off.
+type OAuthConfig struct {
+	GoogleClientID string
+	AppleClientID  string // Services ID (aud) for Sign in with Apple
+}
+
+// Enabled reports whether any federated provider is configured.
+func (o OAuthConfig) Enabled() bool { return o.GoogleClientID != "" || o.AppleClientID != "" }
 
 // AppConfig holds general application settings.
 type AppConfig struct {
@@ -135,13 +157,15 @@ type EmailConfig struct {
 
 // AuthConfig tunes credential lifecycle and abuse protection.
 type AuthConfig struct {
-	MaxFailedLogins   int           // consecutive failures before the account is locked
-	LockDuration      time.Duration // how long a locked account stays locked
-	CaptchaAfter      int           // failed attempts (per ip+device) before a captcha is required
-	ResetTokenTTL     time.Duration // password reset token lifetime
-	InviteTokenTTL    time.Duration // set-password (invite) link lifetime
-	TempPasswordGrace time.Duration // age after which an unchanged temp password triggers reminders
-	AppBaseURL        string        // base URL used to build links in emails (e.g. reset links)
+	MaxFailedLogins              int           // consecutive failures before the account is locked
+	LockDuration                 time.Duration // how long a locked account stays locked
+	CaptchaAfter                 int           // failed attempts (per ip+device) before a captcha is required
+	ResetTokenTTL                time.Duration // password reset token lifetime
+	InviteTokenTTL               time.Duration // set-password (invite) link lifetime
+	TempPasswordGrace            time.Duration // age after which an unchanged temp password triggers reminders
+	TempPasswordReminderInterval time.Duration // minimum spacing between consecutive set-password nudges
+	TempPasswordMaxReminders     int           // stop nudging an account after this many set-password reminders
+	AppBaseURL                   string        // base URL used to build links in emails (e.g. reset links)
 }
 
 // PlatformConfig holds the bootstrap platform super-admin. On first boot, if no
@@ -235,13 +259,15 @@ func Load() (*Config, error) {
 			Website:      getEnv("BRAND_WEBSITE", ""),
 		},
 		Auth: AuthConfig{
-			MaxFailedLogins:   getEnvInt("AUTH_MAX_FAILED_LOGINS", 5),
-			LockDuration:      getEnvDuration("AUTH_LOCK_DURATION", 15*time.Minute),
-			CaptchaAfter:      getEnvInt("AUTH_CAPTCHA_AFTER", 2),
-			ResetTokenTTL:     getEnvDuration("AUTH_RESET_TOKEN_TTL", time.Hour),
-			InviteTokenTTL:    getEnvDuration("AUTH_INVITE_TOKEN_TTL", 72*time.Hour),
-			TempPasswordGrace: getEnvDuration("AUTH_TEMP_PASSWORD_GRACE", 3*24*time.Hour),
-			AppBaseURL:        getEnv("APP_BASE_URL", "http://localhost:8080"),
+			MaxFailedLogins:              getEnvInt("AUTH_MAX_FAILED_LOGINS", 5),
+			LockDuration:                 getEnvDuration("AUTH_LOCK_DURATION", 15*time.Minute),
+			CaptchaAfter:                 getEnvInt("AUTH_CAPTCHA_AFTER", 2),
+			ResetTokenTTL:                getEnvDuration("AUTH_RESET_TOKEN_TTL", time.Hour),
+			InviteTokenTTL:               getEnvDuration("AUTH_INVITE_TOKEN_TTL", 72*time.Hour),
+			TempPasswordGrace:            getEnvDuration("AUTH_TEMP_PASSWORD_GRACE", 3*24*time.Hour),
+			TempPasswordReminderInterval: getEnvDuration("AUTH_TEMP_PASSWORD_REMINDER_INTERVAL", 3*24*time.Hour),
+			TempPasswordMaxReminders:     getEnvInt("AUTH_TEMP_PASSWORD_MAX_REMINDERS", 3),
+			AppBaseURL:                   getEnv("APP_BASE_URL", "http://localhost:8080"),
 		},
 		Platform: PlatformConfig{
 			BootstrapEmail:    getEnv("PLATFORM_ADMIN_EMAIL", ""),
@@ -252,6 +278,13 @@ func Load() (*Config, error) {
 			Enabled:  getEnvBool("CAPTCHA_ENABLED", false),
 			Provider: getEnv("CAPTCHA_PROVIDER", ""),
 			Secret:   getEnv("CAPTCHA_SECRET", ""),
+		},
+		MFA: MFAConfig{
+			EncryptionKey: getEnv("MFA_ENCRYPTION_KEY", ""),
+		},
+		OAuth: OAuthConfig{
+			GoogleClientID: getEnv("OAUTH_GOOGLE_CLIENT_ID", ""),
+			AppleClientID:  getEnv("OAUTH_APPLE_CLIENT_ID", ""),
 		},
 	}
 

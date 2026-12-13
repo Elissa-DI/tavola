@@ -76,6 +76,34 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	response.OK(c, res)
 }
 
+type mfaVerifyRequest struct {
+	MFAToken string `json:"mfa_token" validate:"required"`
+	Code     string `json:"code" validate:"required"`
+}
+
+// MFAVerify completes a login that required a second factor: it exchanges the
+// short-lived MFA challenge token plus a TOTP or recovery code for real tokens.
+// @Summary  Complete MFA login
+// @Tags     auth
+// @Accept   json
+// @Produce  json
+// @Param    body body mfaVerifyRequest true "mfa challenge + code"
+// @Success  200 {object} response.Response
+// @Router   /auth/mfa/verify [post]
+func (h *AuthHandler) MFAVerify(c *gin.Context) {
+	var req mfaVerifyRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	res, err := h.auth.MFAVerify(c.Request.Context(), req.MFAToken, req.Code,
+		c.Request.UserAgent(), c.ClientIP())
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, res)
+}
+
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token" validate:"required"`
 }

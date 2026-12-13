@@ -53,8 +53,78 @@ touching code, and no per-email template files are needed.
 - `POST /auth/forgot-password` (venue_slug + email) — always returns 200 (never
   reveals whether the account exists). Emails a link to
   `APP_BASE_URL/reset-password?token=...` (token valid for `AUTH_RESET_TOKEN_TTL`).
-- `POST /auth/reset-password` (token + new_password) — consumes the token and
-  **revokes all sessions** for that user.
+- `POST /auth/reset-password` (token + new_password) — consumes the token,
+  **revokes all sessions**, and **marks the email verified** (completing the link
+  proves control of the mailbox).
+
+### Set-password reminders
+
+Admin-created accounts start with an unguessable random password the user never
+learns; they must use the set-password link. A scheduled job nudges accounts
+that still have an unchanged temporary password:
+
+- First nudge once the account is older than `AUTH_TEMP_PASSWORD_GRACE` (72h).
+- Subsequent nudges are spaced at least `AUTH_TEMP_PASSWORD_REMINDER_INTERVAL`
+  (default 72h / ~3 days) apart.
+- Stops after `AUTH_TEMP_PASSWORD_MAX_REMINDERS` (default 3) have been sent.
+
+Spacing is best-effort (a run that finds a nudge due sends it); the count and
+last-sent time are tracked per user, so restarts never reset or re-storm.
+
+## Multi-factor authentication (TOTP)
+
+MFA is optional per user and app-based (TOTP, RFC 6238). Seeds are stored
+**encrypted at rest** (AES-256-GCM, key from `MFA_ENCRYPTION_KEY`); recovery
+codes are stored **hashed** (SHA-256) and shown exactly once.
+
+Enrollment (Bearer token required):
+
+- `GET /auth/mfa` — status: `enabled`, `recovery_remaining`.
+- `POST /auth/mfa/setup` — returns `secret` (base32) + `otpauth_url` for a QR
+  code. MFA stays **inactive** until confirmed.
+- `POST /auth/mfa/confirm` (code) — verifies the first code, activates MFA, and
+  returns 10 one-time `recovery_codes`.
+- `DELETE /auth/mfa` (password) — disables MFA after re-authentication.
+- `POST /auth/mfa/recovery-codes` (password) — regenerates recovery codes.
+
+Login with MFA enabled is a two-step exchange (no partial session is held
+server-side):
+
+1. `POST /auth/login` returns `{"mfa_required": true, "mfa_token": "..."}`
+   instead of tokens. The `mfa_token` is a 5-minute JWT carrying no roles/perms.
+2. `POST /auth/mfa/verify` (mfa_token + code) exchanges it for the real token
+   pair. `code` is a TOTP code **or** a recovery code (consumed on use). A wrong
+   or expired code returns **401**.
+
+`MFA_ENCRYPTION_KEY` unset → MFA endpoints are not wired (logged at startup).
+
+## Third-party sign-in (Google / Apple)
+
+ID-token exchange model: the frontend obtains a provider ID token and posts it;
+the backend verifies signature/issuer/audience/expiry via OIDC discovery
+(`OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_APPLE_CLIENT_ID`). Apple's string-encoded
+`email_verified` is handled.
+
+- `POST /auth/oauth/signin` (venue_slug + provider + id_token) — signs in.
+  **No auto-provisioning:** the identity signs in only if it maps to an existing
+  venue user — by a prior link, or by a provider-verified email that matches a
+  user the admin already created. Anything else returns **401**.
+- `GET /auth/oauth/identities` — list the signed-in user's linked providers.
+- `POST /auth/oauth/identities` (provider + id_token) — link a provider to the
+  current account (409 if already linked elsewhere).
+- `DELETE /auth/oauth/identities/{provider}` — unlink.
+
+No provider client ID configured → sign-in endpoints are not wired.
+
+## Email verification
+
+Setting a password via invite/reset already marks the email verified, as does a
+provider-verified OAuth sign-in. The remaining case is covered by:
+
+- `POST /auth/verify-email/send` (Bearer) — emails a confirmation link
+  (`APP_BASE_URL/verify-email?token=...`, valid 48h). No-op if already verified.
+- `POST /auth/verify-email` (token) — public; consumes the token and marks the
+  email verified.
 
 ## Abuse protection — the frontend contract
 
@@ -105,6 +175,7 @@ All under `/api/v1`, Bearer token required:
 
 ## Deferred to later phases
 
-- **MFA** (TOTP + email/SMS OTP, recovery codes) — Phase 3.
-- **Third-party sign-in** (Google OIDC, Apple) — Phase 3.
-- **Venue review / approve-reject workflow** — its own later phase.
+- **MFA over email/SMS OTP** — only app-based TOTP is implemented; an OTP channel
+  can reuse the same challenge/verify exchange.
+- **Venue review / approve-reject workflow** — its own later phase (the current
+  model is admin-created venues).

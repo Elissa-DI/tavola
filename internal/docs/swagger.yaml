@@ -105,6 +105,59 @@ definitions:
     - password
     - venue_slug
     type: object
+  internal_handler.mfaConfirmRequest:
+    properties:
+      code:
+        type: string
+    required:
+    - code
+    type: object
+  internal_handler.mfaPasswordRequest:
+    properties:
+      password:
+        type: string
+    required:
+    - password
+    type: object
+  internal_handler.mfaVerifyRequest:
+    properties:
+      code:
+        type: string
+      mfa_token:
+        type: string
+    required:
+    - code
+    - mfa_token
+    type: object
+  internal_handler.oauthLinkRequest:
+    properties:
+      id_token:
+        type: string
+      provider:
+        enum:
+        - google
+        - apple
+        type: string
+    required:
+    - id_token
+    - provider
+    type: object
+  internal_handler.oauthSignInRequest:
+    properties:
+      id_token:
+        type: string
+      provider:
+        enum:
+        - google
+        - apple
+        type: string
+      venue_slug:
+        type: string
+    required:
+    - id_token
+    - provider
+    - venue_slug
+    type: object
   internal_handler.platformLoginRequest:
     properties:
       email:
@@ -154,6 +207,13 @@ definitions:
         type: string
     required:
     - status
+    type: object
+  internal_handler.verifyEmailRequest:
+    properties:
+      token:
+        type: string
+    required:
+    - token
     type: object
 info:
   contact: {}
@@ -319,6 +379,203 @@ paths:
       summary: Current user
       tags:
       - auth
+  /auth/mfa:
+    delete:
+      consumes:
+      - application/json
+      parameters:
+      - description: current password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.mfaPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Disable MFA
+      tags:
+      - mfa
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: MFA status
+      tags:
+      - mfa
+  /auth/mfa/confirm:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: first TOTP code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.mfaConfirmRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Confirm MFA enrollment
+      tags:
+      - mfa
+  /auth/mfa/recovery-codes:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: current password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.mfaPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Regenerate MFA recovery codes
+      tags:
+      - mfa
+  /auth/mfa/setup:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Begin MFA enrollment
+      tags:
+      - mfa
+  /auth/mfa/verify:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: mfa challenge + code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.mfaVerifyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Complete MFA login
+      tags:
+      - auth
+  /auth/oauth/identities:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List linked identities
+      tags:
+      - auth
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: provider id token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.oauthLinkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Link a third-party identity
+      tags:
+      - auth
+  /auth/oauth/identities/{provider}:
+    delete:
+      parameters:
+      - description: provider
+        enum:
+        - google
+        - apple
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Unlink a third-party identity
+      tags:
+      - auth
+  /auth/oauth/signin:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: provider id token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.oauthSignInRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Sign in with a third-party provider
+      tags:
+      - auth
   /auth/refresh:
     post:
       consumes:
@@ -359,6 +616,41 @@ paths:
           schema:
             $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
       summary: Reset a password with a token
+      tags:
+      - auth
+  /auth/verify-email:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: verification token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.verifyEmailRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Confirm an email address
+      tags:
+      - auth
+  /auth/verify-email/send:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Request an email-verification link
       tags:
       - auth
   /health:

@@ -34,6 +34,7 @@ import (
 	"github.com/Elissa-DI/tavola/internal/server"
 	"github.com/Elissa-DI/tavola/internal/service"
 	"github.com/Elissa-DI/tavola/internal/sms"
+	"github.com/Elissa-DI/tavola/pkg/crypto"
 	"github.com/Elissa-DI/tavola/pkg/jwt"
 	"github.com/Elissa-DI/tavola/pkg/logger"
 	rediswrap "github.com/Elissa-DI/tavola/pkg/redis"
@@ -101,6 +102,9 @@ func main() {
 		resetRepo := postgres.NewPasswordResetRepo(store)
 		platformAdminRepo := postgres.NewPlatformAdminRepo(store)
 		platformSessionRepo := postgres.NewPlatformSessionRepo(store)
+		mfaRecoveryRepo := postgres.NewMFARecoveryRepo(store)
+		identityRepo := postgres.NewUserIdentityRepo(store)
+		emailVerifyRepo := postgres.NewEmailVerificationRepo(store)
 
 		// Seed the permission catalog (idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -136,7 +140,34 @@ func main() {
 
 		// Services.
 		jwtMgr := jwt.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.AccessTTL, cfg.JWT.RefreshTTL)
-		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, resetRepo, inviter, jwtMgr, cfg)
+
+		// MFA is wired only when an encryption key is configured (TOTP seeds are
+		// stored encrypted at rest). mfaVerifier stays a nil interface when off, so
+		// AuthService falls straight through to issuing tokens.
+		var mfaSvc *service.MFAService
+		var mfaVerifier service.MFAVerifier
+		if cfg.MFA.Enabled() {
+			cipher, cerr := crypto.NewCipher(cfg.MFA.EncryptionKey)
+			if cerr != nil {
+				log.Fatal().Err(cerr).Msg("MFA cipher init failed")
+			}
+			mfaSvc = service.NewMFAService(userRepo, mfaRecoveryRepo, cipher, cfg)
+			mfaVerifier = mfaSvc
+		} else {
+			log.Warn().Msg("MFA_ENCRYPTION_KEY not set — MFA endpoints are disabled")
+		}
+
+		authSvc := service.NewAuthService(venueRepo, userRepo, roleRepo, sessionRepo, resetRepo, inviter, mfaVerifier, jwtMgr, cfg)
+		verificationSvc := service.NewVerificationService(userRepo, emailVerifyRepo, dispatcher, mailBuilder, cfg)
+
+		// Federated sign-in (Google/Apple) is wired only when a provider client ID
+		// is configured; otherwise its endpoints are not registered.
+		var oauthSvc *service.OAuthService
+		if cfg.OAuth.Enabled() {
+			oauthSvc = service.NewOAuthService(userRepo, venueRepo, identityRepo, service.NewOIDCVerifier(cfg), authSvc)
+		} else {
+			log.Warn().Msg("no OAuth provider configured — Google/Apple sign-in is disabled")
+		}
 		venueSvc := service.NewVenueService(venueRepo, userRepo, roleRepo, store, inviter)
 		userSvc := service.NewUserService(userRepo, roleRepo, venueRepo, store, inviter)
 		accountSvc := service.NewAccountService(userRepo, sessionRepo)
@@ -154,6 +185,13 @@ func main() {
 
 		// Handlers.
 		h.Auth = handler.NewAuthHandler(authSvc, attempts, verifier, cfg.Auth.CaptchaAfter)
+		h.Verification = handler.NewVerificationHandler(verificationSvc)
+		if mfaSvc != nil {
+			h.MFA = handler.NewMFAHandler(mfaSvc)
+		}
+		if oauthSvc != nil {
+			h.OAuth = handler.NewOAuthHandler(oauthSvc)
+		}
 		h.Platform = handler.NewPlatformHandler(platformAuthSvc, venueSvc)
 		h.Role = handler.NewRoleHandler(roleSvc)
 		h.Users = handler.NewUserHandler(userSvc)
