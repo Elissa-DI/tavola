@@ -159,6 +159,7 @@ type itemRequest struct {
 	DietaryTags    []string               `json:"dietary_tags"`
 	Allergens      []string               `json:"allergens"`
 	ImageURL       string                 `json:"image_url" validate:"omitempty,url"`
+	PrepMinutes    int                    `json:"prep_minutes" validate:"min=0"`
 	SortOrder      int                    `json:"sort_order"`
 	Variants       []variantRequest       `json:"variants"`
 	ModifierGroups []modifierGroupRequest `json:"modifier_groups"`
@@ -172,7 +173,7 @@ func (r itemRequest) toInput() service.ItemInput {
 	in := service.ItemInput{
 		Name: r.Name, Description: r.Description, PriceCents: r.PriceCents, Currency: r.Currency,
 		Available: available, DietaryTags: r.DietaryTags, Allergens: r.Allergens,
-		ImageURL: r.ImageURL, SortOrder: r.SortOrder,
+		ImageURL: r.ImageURL, PrepMinutes: r.PrepMinutes, SortOrder: r.SortOrder,
 	}
 	in.CategoryID, _ = uuid.Parse(r.CategoryID)
 	if r.StationID != "" {

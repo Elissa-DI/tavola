@@ -27,6 +27,7 @@ type MenuItem struct {
 	DietaryTags []string   `json:"dietary_tags"`
 	Allergens   []string   `json:"allergens"`
 	ImageURL    string     `json:"image_url"`
+	PrepMinutes int        `json:"prep_minutes"` // estimated prep time, for ticket/remote ETAs
 	SortOrder   int        `json:"sort_order"`
 
 	// Nested detail, populated for item/live-menu reads (not stored on this row).

@@ -153,6 +153,17 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/tables/:id/release", middleware.RequirePermission(domain.PermTablesManage), h.Tables.Release)
 				gated.DELETE("/tables/:id", middleware.RequirePermission(domain.PermTablesManage), h.Tables.Delete)
 			}
+			// Orders engine: orders, station tickets, and waiter dispatch.
+			if h.Orders != nil {
+				gated.POST("/orders", middleware.RequirePermission(domain.PermOrdersCreate), h.Orders.Create)
+				gated.GET("/orders", middleware.RequirePermission(domain.PermOrdersView), h.Orders.List)
+				gated.GET("/orders/:id", middleware.RequirePermission(domain.PermOrdersView), h.Orders.Get)
+				gated.POST("/orders/:id/cancel", middleware.RequirePermission(domain.PermOrdersCancel), h.Orders.Cancel)
+				gated.GET("/tickets", middleware.RequirePermission(domain.PermOrdersView), h.Orders.ListTickets)
+				gated.PATCH("/tickets/:id/status", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetTicketStatus)
+				gated.PUT("/me/waiter-availability", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetWaiterAvailability)
+				gated.GET("/me/tickets", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.MyTickets)
+			}
 		}
 	}
 }

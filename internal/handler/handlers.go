@@ -19,4 +19,5 @@ type Handlers struct {
 	Menu          *MenuHandler
 	Tables        *TableHandler
 	Public        *PublicHandler
+	Orders        *OrderHandler
 }

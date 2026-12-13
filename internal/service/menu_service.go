@@ -96,6 +96,7 @@ type ItemInput struct {
 	DietaryTags    []string
 	Allergens      []string
 	ImageURL       string
+	PrepMinutes    int
 	SortOrder      int
 	Variants       []domain.MenuVariant
 	ModifierGroups []domain.MenuModifierGroup
@@ -108,6 +109,9 @@ func (s *MenuService) validateItem(ctx context.Context, venueID uuid.UUID, in *I
 	}
 	if in.PriceCents < 0 {
 		return fmt.Errorf("%w: price must not be negative", domain.ErrInvalidInput)
+	}
+	if in.PrepMinutes < 0 {
+		return fmt.Errorf("%w: prep minutes must not be negative", domain.ErrInvalidInput)
 	}
 	if in.Currency = strings.TrimSpace(in.Currency); in.Currency == "" {
 		in.Currency = "USD"
@@ -167,7 +171,8 @@ func (s *MenuService) CreateItem(ctx context.Context, venueID uuid.UUID, in Item
 		VenueID:    venueID, CategoryID: in.CategoryID, StationID: in.StationID,
 		Name: in.Name, Description: strings.TrimSpace(in.Description), PriceCents: in.PriceCents,
 		Currency: in.Currency, Available: in.Available, DietaryTags: in.DietaryTags,
-		Allergens: in.Allergens, ImageURL: strings.TrimSpace(in.ImageURL), SortOrder: in.SortOrder,
+		Allergens: in.Allergens, ImageURL: strings.TrimSpace(in.ImageURL),
+		PrepMinutes: in.PrepMinutes, SortOrder: in.SortOrder,
 	}
 	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
 		if err := s.menu.CreateItem(ctx, item); err != nil {
@@ -218,6 +223,7 @@ func (s *MenuService) UpdateItem(ctx context.Context, venueID, id uuid.UUID, in 
 	item.Currency, item.Available = in.Currency, in.Available
 	item.DietaryTags, item.Allergens = in.DietaryTags, in.Allergens
 	item.ImageURL, item.SortOrder = strings.TrimSpace(in.ImageURL), in.SortOrder
+	item.PrepMinutes = in.PrepMinutes
 	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
 		if err := s.menu.UpdateItem(ctx, item); err != nil {
 			return err

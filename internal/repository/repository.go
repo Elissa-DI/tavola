@@ -216,3 +216,47 @@ type TableRepository interface {
 	// available. Returns the number released. Drives the auto-release job.
 	ReleaseExpiredHolds(ctx context.Context, now time.Time) (int, error)
 }
+
+// OrderFilter narrows an order listing. Zero values mean "no filter".
+type OrderFilter struct {
+	Status domain.OrderStatus
+	Type   domain.OrderType
+}
+
+// TicketFilter narrows a ticket listing (station board / dispatch views).
+type TicketFilter struct {
+	Status    domain.TicketStatus
+	StationID *uuid.UUID
+	WaiterID  *uuid.UUID
+}
+
+// OrderRepository persists orders, their snapshotted line items, and the station
+// tickets an order fans out into. Multi-table writes are composed by the service
+// inside a Tx. All reads are tenant-scoped.
+type OrderRepository interface {
+	CreateOrder(ctx context.Context, o *domain.Order) error
+	GetOrder(ctx context.Context, venueID, id uuid.UUID) (*domain.Order, error)
+	ListOrders(ctx context.Context, venueID uuid.UUID, f OrderFilter) ([]domain.Order, error)
+	UpdateOrder(ctx context.Context, o *domain.Order) error
+
+	CreateTicket(ctx context.Context, t *domain.Ticket) error
+	GetTicket(ctx context.Context, venueID, id uuid.UUID) (*domain.Ticket, error)
+	ListTickets(ctx context.Context, venueID uuid.UUID, f TicketFilter) ([]domain.Ticket, error)
+	ListTicketsByOrder(ctx context.Context, orderID uuid.UUID) ([]domain.Ticket, error)
+	UpdateTicket(ctx context.Context, t *domain.Ticket) error
+
+	CreateOrderItem(ctx context.Context, i *domain.OrderItem) error
+	ListItemsByOrder(ctx context.Context, orderID uuid.UUID) ([]domain.OrderItem, error)
+	ListItemsByTicket(ctx context.Context, ticketID uuid.UUID) ([]domain.OrderItem, error)
+}
+
+// WaiterRepository tracks per-venue waiter availability and supports fair
+// dispatch (assigning a ready ticket to the lightest-loaded available waiter).
+type WaiterRepository interface {
+	SetAvailability(ctx context.Context, venueID, userID uuid.UUID, available bool) error
+	GetAvailability(ctx context.Context, venueID, userID uuid.UUID) (bool, error)
+	// LeastLoadedAvailable returns the available waiter in the venue with the
+	// fewest active (assigned, not yet served/cancelled) tickets, or nil if none
+	// are available. active-ticket counts are computed from the tickets table.
+	LeastLoadedAvailable(ctx context.Context, venueID uuid.UUID) (*uuid.UUID, error)
+}

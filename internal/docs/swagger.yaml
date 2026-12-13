@@ -9,6 +9,17 @@ definitions:
       success:
         type: boolean
     type: object
+  internal_handler.availabilityRequest:
+    properties:
+      available:
+        type: boolean
+    type: object
+  internal_handler.cancelOrderRequest:
+    properties:
+      reason:
+        maxLength: 500
+        type: string
+    type: object
   internal_handler.categoryRequest:
     properties:
       active:
@@ -35,6 +46,34 @@ definitions:
     required:
     - current_password
     - new_password
+    type: object
+  internal_handler.createOrderRequest:
+    properties:
+      guest_name:
+        maxLength: 160
+        type: string
+      guest_phone:
+        maxLength: 40
+        type: string
+      lines:
+        items:
+          $ref: '#/definitions/internal_handler.orderLineRequest'
+        minItems: 1
+        type: array
+      notes:
+        maxLength: 1000
+        type: string
+      table_id:
+        type: string
+      type:
+        enum:
+        - dine_in
+        - takeaway
+        - remote
+        type: string
+    required:
+    - lines
+    - type
     type: object
   internal_handler.createRoleRequest:
     properties:
@@ -133,6 +172,9 @@ definitions:
       name:
         maxLength: 160
         type: string
+      prep_minutes:
+        minimum: 0
+        type: integer
       price_cents:
         type: integer
       sort_order:
@@ -247,6 +289,26 @@ definitions:
     - provider
     - venue_slug
     type: object
+  internal_handler.orderLineRequest:
+    properties:
+      menu_item_id:
+        type: string
+      modifier_ids:
+        items:
+          type: string
+        type: array
+      notes:
+        maxLength: 500
+        type: string
+      quantity:
+        minimum: 1
+        type: integer
+      variant_id:
+        type: string
+    required:
+    - menu_item_id
+    - quantity
+    type: object
   internal_handler.platformLoginRequest:
     properties:
       email:
@@ -349,6 +411,18 @@ definitions:
         type: string
     required:
     - state
+    type: object
+  internal_handler.ticketStatusRequest:
+    properties:
+      status:
+        enum:
+        - preparing
+        - ready
+        - served
+        - cancelled
+        type: string
+    required:
+    - status
     type: object
   internal_handler.variantRequest:
     properties:
@@ -854,6 +928,43 @@ paths:
       summary: Mark notification read
       tags:
       - notifications
+  /me/tickets:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: My assigned tickets
+      tags:
+      - orders
+  /me/waiter-availability:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: availability
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.availabilityRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set waiter availability
+      tags:
+      - orders
   /menu/categories:
     get:
       produces:
@@ -1039,6 +1150,98 @@ paths:
       summary: Update a menu item
       tags:
       - menu
+  /orders:
+    get:
+      parameters:
+      - description: order status
+        in: query
+        name: status
+        type: string
+      - description: order type
+        in: query
+        name: type
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List orders
+      tags:
+      - orders
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: order
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createOrderRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Place an order
+      tags:
+      - orders
+  /orders/{id}:
+    get:
+      parameters:
+      - description: order id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get an order
+      tags:
+      - orders
+  /orders/{id}/cancel:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: order id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: reason
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.cancelOrderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Cancel an order
+      tags:
+      - orders
   /platform/auth/change-password:
     post:
       consumes:
@@ -1473,6 +1676,57 @@ paths:
       summary: Set a table/room state
       tags:
       - tables
+  /tickets:
+    get:
+      parameters:
+      - description: ticket status
+        in: query
+        name: status
+        type: string
+      - description: station id
+        in: query
+        name: station_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List tickets
+      tags:
+      - orders
+  /tickets/{id}/status:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ticket id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: status
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.ticketStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Advance a ticket
+      tags:
+      - orders
   /users:
     get:
       produces:

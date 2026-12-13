@@ -201,8 +201,12 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   variants/modifiers) with per-item station routing, bookable spaces (tables **and** rooms)
   with availability state + auto-release of expired holds, and a public QR surface
   (scan → live menu / resolve table). Foundation for the reservations module.
-- **Phase 5 — Orders engine:** order → station fan-out → prep tracking → waiter dispatch;
-  dine-in + takeaway.
+- **Phase 5 — Orders engine (done):** orders (dine-in / takeaway / remote-with-ETA) with
+  menu facts snapshotted at order time, fan-out into per-station tickets, a forward-only
+  ticket state machine, ready-ticket dispatch to the lightest-loaded available waiter
+  (in-app notified), order status derived from tickets, and dine-in table state kept in
+  step. Frontend contract in [ORDERS.md](ORDERS.md). Guest-placed remote ordering lands
+  with payments.
 - **Later — AI camera occupancy:** auto-detect table/room availability with no human
   input; writes the same table-state field. Design logged in
   [FUTURE_AI_TABLE_MONITORING.md](FUTURE_AI_TABLE_MONITORING.md).

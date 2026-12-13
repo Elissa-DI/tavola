@@ -102,13 +102,13 @@ func (r *MenuRepo) SoftDeleteCategory(ctx context.Context, venueID, id uuid.UUID
 // --- items ---
 
 const itemCols = `id, venue_id, category_id, station_id, name, description, price_cents, currency,
-	available, dietary_tags, allergens, image_url, sort_order, created_at, updated_at, deleted_at`
+	available, dietary_tags, allergens, image_url, prep_minutes, sort_order, created_at, updated_at, deleted_at`
 
 func scanItem(s scanner) (*domain.MenuItem, error) {
 	var i domain.MenuItem
 	err := s.Scan(&i.ID, &i.VenueID, &i.CategoryID, &i.StationID, &i.Name, &i.Description,
 		&i.PriceCents, &i.Currency, &i.Available, &i.DietaryTags, &i.Allergens, &i.ImageURL,
-		&i.SortOrder, &i.CreatedAt, &i.UpdatedAt, &i.DeletedAt)
+		&i.PrepMinutes, &i.SortOrder, &i.CreatedAt, &i.UpdatedAt, &i.DeletedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -118,10 +118,10 @@ func scanItem(s scanner) (*domain.MenuItem, error) {
 func (r *MenuRepo) CreateItem(ctx context.Context, i *domain.MenuItem) error {
 	_, err := r.q(ctx).Exec(ctx, `
 		INSERT INTO menu_items (id, venue_id, category_id, station_id, name, description, price_cents,
-			currency, available, dietary_tags, allergens, image_url, sort_order, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+			currency, available, dietary_tags, allergens, image_url, prep_minutes, sort_order, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		i.ID, i.VenueID, i.CategoryID, i.StationID, i.Name, i.Description, i.PriceCents,
-		i.Currency, i.Available, i.DietaryTags, i.Allergens, i.ImageURL, i.SortOrder, i.CreatedAt, i.UpdatedAt)
+		i.Currency, i.Available, i.DietaryTags, i.Allergens, i.ImageURL, i.PrepMinutes, i.SortOrder, i.CreatedAt, i.UpdatedAt)
 	return err
 }
 
@@ -159,10 +159,10 @@ func (r *MenuRepo) ListItems(ctx context.Context, venueID uuid.UUID) ([]domain.M
 func (r *MenuRepo) UpdateItem(ctx context.Context, i *domain.MenuItem) error {
 	ct, err := r.q(ctx).Exec(ctx, `
 		UPDATE menu_items SET category_id=$3, station_id=$4, name=$5, description=$6, price_cents=$7,
-			currency=$8, available=$9, dietary_tags=$10, allergens=$11, image_url=$12, sort_order=$13, updated_at=now()
+			currency=$8, available=$9, dietary_tags=$10, allergens=$11, image_url=$12, prep_minutes=$13, sort_order=$14, updated_at=now()
 		WHERE venue_id=$1 AND id=$2 AND deleted_at IS NULL`,
 		i.VenueID, i.ID, i.CategoryID, i.StationID, i.Name, i.Description, i.PriceCents,
-		i.Currency, i.Available, i.DietaryTags, i.Allergens, i.ImageURL, i.SortOrder)
+		i.Currency, i.Available, i.DietaryTags, i.Allergens, i.ImageURL, i.PrepMinutes, i.SortOrder)
 	if err != nil {
 		return err
 	}
@@ -329,7 +329,7 @@ func (r *MenuRepo) LiveMenu(ctx context.Context, venueID uuid.UUID) ([]domain.Me
 	// Available items in active categories.
 	itemRows, err := r.q(ctx).Query(ctx, `
 		SELECT i.id, i.venue_id, i.category_id, i.station_id, i.name, i.description, i.price_cents, i.currency,
-			i.available, i.dietary_tags, i.allergens, i.image_url, i.sort_order, i.created_at, i.updated_at, i.deleted_at
+			i.available, i.dietary_tags, i.allergens, i.image_url, i.prep_minutes, i.sort_order, i.created_at, i.updated_at, i.deleted_at
 		FROM menu_items i
 		JOIN menu_categories c ON c.id = i.category_id
 		WHERE i.venue_id=$1 AND i.available=true AND i.deleted_at IS NULL
