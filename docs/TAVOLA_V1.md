@@ -194,8 +194,9 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   specified in [PERFECTIONISM_LEVEL_1.md](PERFECTIONISM_LEVEL_1.md)); account lockout +
   captcha gating (IP + device fingerprint); real Redis rate limiter; constant-time login +
   refresh reuse detection; Swagger at `/swagger/index.html`. See [AUTH.md](AUTH.md).
-- **Phase 3 — MFA & third-party sign-in:** TOTP + email/SMS OTP + recovery codes; Google
-  (OIDC) and Apple sign-in. (Deferred from Phase 2 to keep that push shippable.)
+- **Phase 3 — MFA & third-party sign-in (done):** app-based TOTP + one-time recovery codes
+  (encrypted seeds), Google (OIDC) and Apple sign-in, email verification, throttled
+  set-password reminders. Email/SMS OTP channel deferred.
 - **Phase 4 — Menu & tables:** structured menu, QR, tables, stations.
 - **Phase 5 — Orders engine:** order → station fan-out → prep tracking → waiter dispatch;
   dine-in + takeaway.
