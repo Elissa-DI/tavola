@@ -27,6 +27,13 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 
 	v1 := router.Group("/api/v1")
 
+	// --- Public guest surface (no auth, read-only) ---
+	if h.Public != nil {
+		pub := v1.Group("/public")
+		pub.GET("/venues/:slug/menu", h.Public.Menu)
+		pub.GET("/venues/:slug/tables/:code", h.Public.ResolveTable)
+	}
+
 	// --- Platform super-admin (Tavola staff) ---
 	platform := v1.Group("/platform")
 	{
@@ -117,6 +124,35 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 			gated.POST("/users", middleware.RequirePermission(domain.PermUsersManage), h.Users.CreateStaff)
 			gated.PATCH("/users/:id/status", middleware.RequirePermission(domain.PermUsersManage), h.Users.SetStatus)
 			gated.DELETE("/users/:id", middleware.RequirePermission(domain.PermUsersManage), h.Users.Remove)
+
+			// Stations.
+			if h.Stations != nil {
+				gated.GET("/stations", middleware.RequirePermission(domain.PermStationsView), h.Stations.List)
+				gated.POST("/stations", middleware.RequirePermission(domain.PermStationsManage), h.Stations.Create)
+				gated.PUT("/stations/:id", middleware.RequirePermission(domain.PermStationsManage), h.Stations.Update)
+				gated.DELETE("/stations/:id", middleware.RequirePermission(domain.PermStationsManage), h.Stations.Delete)
+			}
+			// Menu (categories + items).
+			if h.Menu != nil {
+				gated.GET("/menu/categories", middleware.RequirePermission(domain.PermMenuView), h.Menu.ListCategories)
+				gated.POST("/menu/categories", middleware.RequirePermission(domain.PermMenuManage), h.Menu.CreateCategory)
+				gated.PUT("/menu/categories/:id", middleware.RequirePermission(domain.PermMenuManage), h.Menu.UpdateCategory)
+				gated.DELETE("/menu/categories/:id", middleware.RequirePermission(domain.PermMenuManage), h.Menu.DeleteCategory)
+				gated.GET("/menu/items", middleware.RequirePermission(domain.PermMenuView), h.Menu.ListItems)
+				gated.GET("/menu/items/:id", middleware.RequirePermission(domain.PermMenuView), h.Menu.GetItem)
+				gated.POST("/menu/items", middleware.RequirePermission(domain.PermMenuManage), h.Menu.CreateItem)
+				gated.PUT("/menu/items/:id", middleware.RequirePermission(domain.PermMenuManage), h.Menu.UpdateItem)
+				gated.DELETE("/menu/items/:id", middleware.RequirePermission(domain.PermMenuManage), h.Menu.DeleteItem)
+			}
+			// Tables / rooms.
+			if h.Tables != nil {
+				gated.GET("/tables", middleware.RequirePermission(domain.PermTablesView), h.Tables.List)
+				gated.POST("/tables", middleware.RequirePermission(domain.PermTablesManage), h.Tables.Create)
+				gated.PUT("/tables/:id", middleware.RequirePermission(domain.PermTablesManage), h.Tables.Update)
+				gated.PUT("/tables/:id/state", middleware.RequirePermission(domain.PermTablesManage), h.Tables.SetState)
+				gated.POST("/tables/:id/release", middleware.RequirePermission(domain.PermTablesManage), h.Tables.Release)
+				gated.DELETE("/tables/:id", middleware.RequirePermission(domain.PermTablesManage), h.Tables.Delete)
+			}
 		}
 	}
 }

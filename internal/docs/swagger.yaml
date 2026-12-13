@@ -9,6 +9,21 @@ definitions:
       success:
         type: boolean
     type: object
+  internal_handler.categoryRequest:
+    properties:
+      active:
+        type: boolean
+      description:
+        maxLength: 1000
+        type: string
+      name:
+        maxLength: 120
+        type: string
+      sort_order:
+        type: integer
+    required:
+    - name
+    type: object
   internal_handler.changePasswordRequest:
     properties:
       current_password:
@@ -90,6 +105,48 @@ definitions:
     - email
     - venue_slug
     type: object
+  internal_handler.itemRequest:
+    properties:
+      allergens:
+        items:
+          type: string
+        type: array
+      available:
+        type: boolean
+      category_id:
+        type: string
+      currency:
+        type: string
+      description:
+        maxLength: 2000
+        type: string
+      dietary_tags:
+        items:
+          type: string
+        type: array
+      image_url:
+        type: string
+      modifier_groups:
+        items:
+          $ref: '#/definitions/internal_handler.modifierGroupRequest'
+        type: array
+      name:
+        maxLength: 160
+        type: string
+      price_cents:
+        type: integer
+      sort_order:
+        type: integer
+      station_id:
+        type: string
+      variants:
+        items:
+          $ref: '#/definitions/internal_handler.variantRequest'
+        type: array
+    required:
+    - category_id
+    - name
+    type: object
   internal_handler.loginRequest:
     properties:
       captcha_token:
@@ -128,6 +185,38 @@ definitions:
     required:
     - code
     - mfa_token
+    type: object
+  internal_handler.modifierGroupRequest:
+    properties:
+      max_select:
+        type: integer
+      min_select:
+        type: integer
+      modifiers:
+        items:
+          $ref: '#/definitions/internal_handler.modifierRequest'
+        type: array
+      name:
+        maxLength: 120
+        type: string
+      required:
+        type: boolean
+      sort_order:
+        type: integer
+    required:
+    - name
+    type: object
+  internal_handler.modifierRequest:
+    properties:
+      name:
+        maxLength: 120
+        type: string
+      price_cents:
+        type: integer
+      sort_order:
+        type: integer
+    required:
+    - name
     type: object
   internal_handler.oauthLinkRequest:
     properties:
@@ -207,6 +296,71 @@ definitions:
         type: string
     required:
     - status
+    type: object
+  internal_handler.stationRequest:
+    properties:
+      active:
+        type: boolean
+      kind:
+        enum:
+        - kitchen
+        - bar
+        - other
+        type: string
+      name:
+        maxLength: 120
+        type: string
+      sort_order:
+        type: integer
+    required:
+    - name
+    type: object
+  internal_handler.tableRequest:
+    properties:
+      kind:
+        enum:
+        - table
+        - room
+        type: string
+      label:
+        maxLength: 120
+        type: string
+      seats:
+        minimum: 0
+        type: integer
+      zone:
+        maxLength: 120
+        type: string
+    required:
+    - label
+    type: object
+  internal_handler.tableStateRequest:
+    properties:
+      held_until:
+        type: string
+      state:
+        enum:
+        - available
+        - booked
+        - seated
+        - ordering
+        - bill_requested
+        - out_of_service
+        type: string
+    required:
+    - state
+    type: object
+  internal_handler.variantRequest:
+    properties:
+      name:
+        maxLength: 120
+        type: string
+      price_cents:
+        type: integer
+      sort_order:
+        type: integer
+    required:
+    - name
     type: object
   internal_handler.verifyEmailRequest:
     properties:
@@ -700,6 +854,191 @@ paths:
       summary: Mark notification read
       tags:
       - notifications
+  /menu/categories:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List menu categories
+      tags:
+      - menu
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: category
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.categoryRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a menu category
+      tags:
+      - menu
+  /menu/categories/{id}:
+    delete:
+      parameters:
+      - description: category id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a menu category
+      tags:
+      - menu
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: category id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: category
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.categoryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a menu category
+      tags:
+      - menu
+  /menu/items:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List menu items
+      tags:
+      - menu
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: item
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.itemRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a menu item
+      tags:
+      - menu
+  /menu/items/{id}:
+    delete:
+      parameters:
+      - description: item id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a menu item
+      tags:
+      - menu
+    get:
+      parameters:
+      - description: item id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a menu item
+      tags:
+      - menu
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: item id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: item
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.itemRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a menu item
+      tags:
+      - menu
   /platform/auth/change-password:
     post:
       consumes:
@@ -843,6 +1182,47 @@ paths:
       summary: Set venue status
       tags:
       - platform
+  /public/venues/{slug}/menu:
+    get:
+      parameters:
+      - description: venue slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Public live menu
+      tags:
+      - public
+  /public/venues/{slug}/tables/{code}:
+    get:
+      parameters:
+      - description: venue slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      - description: table public code
+        in: path
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Resolve a scanned table/room
+      tags:
+      - public
   /roles:
     get:
       produces:
@@ -879,6 +1259,220 @@ paths:
       summary: Create a role
       tags:
       - roles
+  /stations:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List stations
+      tags:
+      - stations
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: station
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.stationRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a station
+      tags:
+      - stations
+  /stations/{id}:
+    delete:
+      parameters:
+      - description: station id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a station
+      tags:
+      - stations
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: station id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: station
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.stationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a station
+      tags:
+      - stations
+  /tables:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List tables and rooms
+      tags:
+      - tables
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: table or room
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.tableRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a table or room
+      tags:
+      - tables
+  /tables/{id}:
+    delete:
+      parameters:
+      - description: table id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a table/room
+      tags:
+      - tables
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: table id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: table or room
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.tableRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a table or room
+      tags:
+      - tables
+  /tables/{id}/release:
+    post:
+      parameters:
+      - description: table id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Release a table/room to available
+      tags:
+      - tables
+  /tables/{id}/state:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: table id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: state
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.tableStateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set a table/room state
+      tags:
+      - tables
   /users:
     get:
       produces:

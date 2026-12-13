@@ -105,6 +105,9 @@ func main() {
 		mfaRecoveryRepo := postgres.NewMFARecoveryRepo(store)
 		identityRepo := postgres.NewUserIdentityRepo(store)
 		emailVerifyRepo := postgres.NewEmailVerificationRepo(store)
+		stationRepo := postgres.NewStationRepo(store)
+		menuRepo := postgres.NewMenuRepo(store)
+		tableRepo := postgres.NewTableRepo(store)
 
 		// Seed the permission catalog (idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -176,6 +179,10 @@ func main() {
 		auditSvc := service.NewAuditService(auditRepo)
 		platformAuthSvc := service.NewPlatformAuthService(platformAdminRepo, platformSessionRepo, jwtMgr, cfg)
 		reminderSvc := service.NewReminderService(userRepo, dispatcher, mailBuilder, cfg)
+		stationSvc := service.NewStationService(stationRepo)
+		menuSvc := service.NewMenuService(menuRepo, stationRepo, store)
+		tableSvc := service.NewTableService(tableRepo)
+		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo)
 
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).
@@ -197,6 +204,10 @@ func main() {
 		h.Users = handler.NewUserHandler(userSvc)
 		h.Account = handler.NewAccountHandler(accountSvc)
 		h.Notifications = handler.NewNotificationHandler(notifSvc)
+		h.Stations = handler.NewStationHandler(stationSvc)
+		h.Menu = handler.NewMenuHandler(menuSvc)
+		h.Tables = handler.NewTableHandler(tableSvc)
+		h.Public = handler.NewPublicHandler(publicMenuSvc)
 
 		// Middleware deps that require the DB.
 		deps.Audit = auditSvc
@@ -209,6 +220,18 @@ func main() {
 			Interval: 24 * time.Hour,
 			Run: func(ctx context.Context) error {
 				_, err := reminderSvc.RunTempPasswordReminders(ctx)
+				return err
+			},
+		})
+
+		// Revert booked tables/rooms whose hold has lapsed back to available.
+		// A near-term placeholder for the future AI camera occupancy signal,
+		// which will write the same state field (see docs/FUTURE_AI_TABLE_MONITORING.md).
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "table-hold-release",
+			Interval: time.Minute,
+			Run: func(ctx context.Context) error {
+				_, err := tableSvc.ReleaseExpiredHolds(ctx)
 				return err
 			},
 		})

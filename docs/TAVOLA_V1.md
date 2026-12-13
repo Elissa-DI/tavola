@@ -197,9 +197,15 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
 - **Phase 3 — MFA & third-party sign-in (done):** app-based TOTP + one-time recovery codes
   (encrypted seeds), Google (OIDC) and Apple sign-in, email verification, throttled
   set-password reminders. Email/SMS OTP channel deferred.
-- **Phase 4 — Menu & tables:** structured menu, QR, tables, stations.
+- **Phase 4 — Menu & tables (done):** stations, structured menu (categories → items →
+  variants/modifiers) with per-item station routing, bookable spaces (tables **and** rooms)
+  with availability state + auto-release of expired holds, and a public QR surface
+  (scan → live menu / resolve table). Foundation for the reservations module.
 - **Phase 5 — Orders engine:** order → station fan-out → prep tracking → waiter dispatch;
   dine-in + takeaway.
+- **Later — AI camera occupancy:** auto-detect table/room availability with no human
+  input; writes the same table-state field. Design logged in
+  [FUTURE_AI_TABLE_MONITORING.md](FUTURE_AI_TABLE_MONITORING.md).
 - **Phase 6 — Invoices & payments:** bills, split, tips, idempotent payments; remote
   prepayment + ETA.
 - **Phase 7 — Loyalty & guest lifecycle:** treats, appetizer codes, birthdays, reminders,

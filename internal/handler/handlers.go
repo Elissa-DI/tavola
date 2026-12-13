@@ -15,4 +15,8 @@ type Handlers struct {
 	Users         *UserHandler
 	Account       *AccountHandler
 	Notifications *NotificationHandler
+	Stations      *StationHandler
+	Menu          *MenuHandler
+	Tables        *TableHandler
+	Public        *PublicHandler
 }

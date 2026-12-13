@@ -40,6 +40,17 @@ func deviceFingerprint(c *gin.Context) string {
 	return c.GetHeader("X-Device-Fingerprint")
 }
 
+// pathID parses a UUID path parameter, writing a 400 and returning false on a
+// malformed value.
+func pathID(c *gin.Context, name string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(c.Param(name))
+	if err != nil {
+		response.BadRequest(c, "invalid "+name, nil)
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
 func ctxUUID(c *gin.Context, key string) (uuid.UUID, bool) {
 	s := c.GetString(key)
 	if s == "" {

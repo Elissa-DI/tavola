@@ -163,3 +163,56 @@ type NotificationRepository interface {
 	ListInApp(ctx context.Context, venueID, userID uuid.UUID, limit int) ([]domain.InAppNotification, error)
 	MarkInAppRead(ctx context.Context, venueID, userID, id uuid.UUID) error
 }
+
+// StationRepository persists service stations (tenant-scoped).
+type StationRepository interface {
+	Create(ctx context.Context, s *domain.Station) error
+	GetByID(ctx context.Context, venueID, id uuid.UUID) (*domain.Station, error)
+	ListByVenue(ctx context.Context, venueID uuid.UUID) ([]domain.Station, error)
+	Update(ctx context.Context, s *domain.Station) error
+	SoftDelete(ctx context.Context, venueID, id uuid.UUID) error
+}
+
+// MenuRepository persists the menu aggregate: categories, items, and an item's
+// variants and modifier groups/modifiers. All reads are tenant-scoped.
+type MenuRepository interface {
+	// Categories.
+	CreateCategory(ctx context.Context, c *domain.MenuCategory) error
+	GetCategory(ctx context.Context, venueID, id uuid.UUID) (*domain.MenuCategory, error)
+	ListCategories(ctx context.Context, venueID uuid.UUID) ([]domain.MenuCategory, error)
+	UpdateCategory(ctx context.Context, c *domain.MenuCategory) error
+	SoftDeleteCategory(ctx context.Context, venueID, id uuid.UUID) error
+
+	// Items.
+	CreateItem(ctx context.Context, i *domain.MenuItem) error
+	GetItem(ctx context.Context, venueID, id uuid.UUID) (*domain.MenuItem, error)
+	ListItems(ctx context.Context, venueID uuid.UUID) ([]domain.MenuItem, error)
+	UpdateItem(ctx context.Context, i *domain.MenuItem) error
+	SoftDeleteItem(ctx context.Context, venueID, id uuid.UUID) error
+
+	// Variants (replace-all for an item).
+	ReplaceVariants(ctx context.Context, itemID uuid.UUID, vs []domain.MenuVariant) error
+	ListVariants(ctx context.Context, itemID uuid.UUID) ([]domain.MenuVariant, error)
+
+	// Modifier groups + modifiers (replace-all for an item).
+	ReplaceModifierGroups(ctx context.Context, itemID uuid.UUID, gs []domain.MenuModifierGroup) error
+	ListModifierGroups(ctx context.Context, itemID uuid.UUID) ([]domain.MenuModifierGroup, error)
+
+	// LiveMenu assembles the public, read-only menu: active categories with their
+	// available items (and nested variants/modifiers), ordered for display.
+	LiveMenu(ctx context.Context, venueID uuid.UUID) ([]domain.MenuCategoryView, error)
+}
+
+// TableRepository persists bookable spaces (tables/rooms), tenant-scoped.
+type TableRepository interface {
+	Create(ctx context.Context, t *domain.Table) error
+	GetByID(ctx context.Context, venueID, id uuid.UUID) (*domain.Table, error)
+	GetByPublicCode(ctx context.Context, venueID uuid.UUID, code string) (*domain.Table, error)
+	ListByVenue(ctx context.Context, venueID uuid.UUID) ([]domain.Table, error)
+	Update(ctx context.Context, t *domain.Table) error
+	SetState(ctx context.Context, venueID, id uuid.UUID, state domain.TableState, heldUntil *time.Time) error
+	SoftDelete(ctx context.Context, venueID, id uuid.UUID) error
+	// ReleaseExpiredHolds reverts booked spaces whose hold has lapsed back to
+	// available. Returns the number released. Drives the auto-release job.
+	ReleaseExpiredHolds(ctx context.Context, now time.Time) (int, error)
+}
