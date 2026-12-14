@@ -114,6 +114,8 @@ func main() {
 		waiterRepo := postgres.NewWaiterRepo(store)
 		waiterCallRepo := postgres.NewWaiterCallRepo(store)
 		invoiceRepo := postgres.NewInvoiceRepo(store)
+		guestRepo := postgres.NewGuestRepo(store)
+		loyaltyRepo := postgres.NewLoyaltyRepo(store)
 
 		// Seed the permission catalog (idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -215,6 +217,11 @@ func main() {
 		invoiceSvc := service.NewInvoiceService(invoiceRepo, orderRepo, venueRepo, paymentRegistry,
 			dispatcher, mailBuilder, receiptBrand, cfg.Payment.Currency, store)
 
+		// Loyalty & guest lifecycle. It observes paid invoices to accrue rewards.
+		loyaltySvc := service.NewLoyaltyService(guestRepo, loyaltyRepo, invoiceRepo, venueRepo,
+			dispatcher, mailBuilder, store)
+		invoiceSvc.SetPaidObserver(loyaltySvc)
+
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).
 		if err := platformAuthSvc.Bootstrap(ctx); err != nil {
@@ -241,6 +248,7 @@ func main() {
 		h.Public = handler.NewPublicHandler(publicMenuSvc)
 		h.Orders = handler.NewOrderHandler(orderSvc)
 		h.Invoices = handler.NewInvoiceHandler(invoiceSvc)
+		h.Loyalty = handler.NewLoyaltyHandler(loyaltySvc)
 
 		// Middleware deps that require the DB.
 		deps.Audit = auditSvc
@@ -265,6 +273,33 @@ func main() {
 			Interval: time.Minute,
 			Run: func(ctx context.Context) error {
 				_, err := tableSvc.ReleaseExpiredHolds(ctx)
+				return err
+			},
+		})
+
+		// Guest lifecycle jobs: refresh stages (recency changes them even when
+		// nothing is purchased), nudge lapsing guests, and send birthday rewards.
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "loyalty-stage-refresh",
+			Interval: 12 * time.Hour,
+			Run: func(ctx context.Context) error {
+				_, err := loyaltySvc.RefreshStages(ctx)
+				return err
+			},
+		})
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "loyalty-winback",
+			Interval: 24 * time.Hour,
+			Run: func(ctx context.Context) error {
+				_, err := loyaltySvc.RunWinback(ctx)
+				return err
+			},
+		})
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "loyalty-birthday",
+			Interval: 24 * time.Hour,
+			Run: func(ctx context.Context) error {
+				_, err := loyaltySvc.RunBirthdayRewards(ctx)
 				return err
 			},
 		})

@@ -149,3 +149,60 @@ a privacy and trust disaster, not just a bug:
 Opt-in recorded, opt-out instant and honoured, no raw coordinate ever persisted,
 cooldown + quiet hours enforced, and every new table wired into the erasure
 cascade.
+
+---
+
+# Loyalty occasion calendar — locale-aware special dates
+
+> **Status: DESIGN / DEFERRED.** Phase 7 ships owner-defined, *manual*
+> date-range campaigns (the owner picks the start/end dates themselves). The
+> **auto-populated global holiday calendar** described here is deferred and must
+> be done carefully — this section is its contract.
+
+## What it is
+
+An owner-side calendar that pre-knows recognizable occasions — Christmas, New
+Year, Valentine's Day, and the like — so the owner can attach a loyalty
+promotion to one in a click ("20% off on Valentine's Day") instead of typing
+dates. The promotion engine from Phase 7 is the same; only the *date source*
+differs (a known-occasion catalog instead of a hand-typed range).
+
+## Why it must be done carefully (the hard part)
+
+Holidays are **not universal**, and getting this wrong is embarrassing or
+offensive, not just buggy:
+
+- **Different countries, different days.** Independence days, national holidays
+  and bank holidays differ per country; a date that is a holiday in one place is
+  an ordinary workday in another. The calendar must be **per-country (and often
+  per-region/state)**, never a single global list.
+- **Movable and non-Gregorian dates.** Easter moves every year; Eid al-Fitr /
+  Eid al-Adha follow the lunar Hijri calendar; Lunar New Year, Diwali, Hanukkah,
+  Orthodox Christmas (Jan 7) and others don't sit on a fixed Gregorian date. These
+  need a real calendar/ephemeris source, not hardcoded month/day pairs.
+- **Religious and cultural sensitivity.** Occasions carry meaning. Surfacing the
+  wrong set for a venue's locale, or mixing religious observances a venue doesn't
+  observe, is a trust problem. The owner must be able to curate: enable/disable
+  individual occasions and add their own local ones.
+- **Timezone and date-boundary correctness.** "On Christmas" means the venue's
+  local calendar day, across DST and the venue's timezone — tie it to the venue's
+  location, reusing whatever timezone the venue carries.
+
+## Rough shape (when built)
+
+- A curated occasion dataset keyed by country/region, with a type per entry
+  (fixed Gregorian, movable religious, lunar, national) and a year-resolver that
+  computes the actual date for a given year (library-backed, not hand-maintained).
+- Venue picks its country/locale (likely folded into the venue profile); the
+  calendar shows that locale's occasions, each individually toggleable, plus
+  owner-added custom occasions.
+- Selecting an occasion creates a Phase 7 promotion bound to the resolved date(s)
+  for the current/next year, with the usual active/disable, caps and eligibility.
+- Recomputed annually for movable dates; never assume last year's date.
+
+## Minimal acceptance before calling it "done"
+
+Occasions resolve correctly per country for the current year (including at least
+one movable/lunar case verified), dates respect the venue's timezone, the owner
+can curate (enable/disable/add) rather than being shown a fixed global list, and
+no occasion is shown for a locale it does not belong to.

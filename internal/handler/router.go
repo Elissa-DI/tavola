@@ -185,6 +185,38 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/invoices/:id/pay", middleware.RequirePermission(domain.PermInvoicesManage), h.Invoices.Pay)
 				gated.POST("/invoices/:id/refund", middleware.RequirePermission(domain.PermInvoicesRefund), h.Invoices.Refund)
 			}
+			// Loyalty & guest lifecycle: programs, promotions, guests, redemptions.
+			if h.Loyalty != nil {
+				view := middleware.RequirePermission(domain.PermLoyaltyView)
+				cfg := middleware.RequirePermission(domain.PermLoyaltyConfigure)
+				billing := middleware.RequirePermission(domain.PermInvoicesManage)
+
+				gated.GET("/loyalty/settings", view, h.Loyalty.GetSettings)
+				gated.PUT("/loyalty/settings", cfg, h.Loyalty.SaveSettings)
+
+				gated.GET("/loyalty/programs", view, h.Loyalty.ListPrograms)
+				gated.POST("/loyalty/programs", cfg, h.Loyalty.CreateProgram)
+				gated.GET("/loyalty/programs/:id", view, h.Loyalty.GetProgram)
+				gated.PUT("/loyalty/programs/:id", cfg, h.Loyalty.UpdateProgram)
+				gated.PATCH("/loyalty/programs/:id/active", cfg, h.Loyalty.SetProgramActive)
+				gated.DELETE("/loyalty/programs/:id", cfg, h.Loyalty.DeleteProgram)
+
+				gated.GET("/loyalty/promotions", view, h.Loyalty.ListPromotions)
+				gated.POST("/loyalty/promotions", cfg, h.Loyalty.CreatePromotion)
+				gated.PUT("/loyalty/promotions/:id", cfg, h.Loyalty.UpdatePromotion)
+				gated.DELETE("/loyalty/promotions/:id", cfg, h.Loyalty.DeletePromotion)
+				// Applying a discount to a bill is a billing action.
+				gated.POST("/loyalty/promotions/apply", billing, h.Loyalty.ApplyPromotion)
+				gated.POST("/loyalty/invoices/:id/auto-discount", billing, h.Loyalty.AutoDiscount)
+
+				gated.GET("/loyalty/guests", view, h.Loyalty.ListGuests)
+				gated.POST("/loyalty/guests", cfg, h.Loyalty.CreateGuest)
+				gated.GET("/loyalty/guests/:id", view, h.Loyalty.GetGuest)
+				gated.PUT("/loyalty/guests/:id", cfg, h.Loyalty.UpdateGuest)
+				gated.DELETE("/loyalty/guests/:id", cfg, h.Loyalty.DeleteGuest)
+				gated.GET("/loyalty/guests/:id/rewards", view, h.Loyalty.GuestRewards)
+				gated.POST("/loyalty/guests/:id/redeem", cfg, h.Loyalty.Redeem)
+			}
 		}
 	}
 }

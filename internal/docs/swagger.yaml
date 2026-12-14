@@ -9,6 +9,29 @@ definitions:
       success:
         type: boolean
     type: object
+  internal_handler.activeRequest:
+    properties:
+      active:
+        type: boolean
+    type: object
+  internal_handler.applyPromotionRequest:
+    properties:
+      code:
+        maxLength: 60
+        type: string
+      guest_id:
+        type: string
+      invoice_id:
+        type: string
+    required:
+    - code
+    - invoice_id
+    type: object
+  internal_handler.autoDiscountRequest:
+    properties:
+      guest_id:
+        type: string
+    type: object
   internal_handler.availabilityRequest:
     properties:
       available:
@@ -178,6 +201,24 @@ definitions:
     - email
     - venue_slug
     type: object
+  internal_handler.guestRequest:
+    properties:
+      birthday:
+        type: string
+      email:
+        maxLength: 200
+        type: string
+      email_opt_in:
+        type: boolean
+      name:
+        maxLength: 160
+        type: string
+      phone:
+        maxLength: 40
+        type: string
+      sms_opt_in:
+        type: boolean
+    type: object
   internal_handler.itemRequest:
     properties:
       allergens:
@@ -222,6 +263,29 @@ definitions:
     required:
     - category_id
     - name
+    type: object
+  internal_handler.lifecycleSettingsRequest:
+    properties:
+      at_risk_days:
+        minimum: 0
+        type: integer
+      birthday_window:
+        minimum: 0
+        type: integer
+      churn_days:
+        minimum: 0
+        type: integer
+      regular_visits:
+        minimum: 0
+        type: integer
+      vip_spend_cents:
+        minimum: 0
+        type: integer
+      welcome_enabled:
+        type: boolean
+      winback_days:
+        minimum: 0
+        type: integer
     type: object
   internal_handler.loginRequest:
     properties:
@@ -378,6 +442,90 @@ definitions:
     required:
     - email
     - password
+    type: object
+  internal_handler.programRequest:
+    properties:
+      active:
+        type: boolean
+      config:
+        items:
+          type: integer
+        type: array
+      description:
+        maxLength: 1000
+        type: string
+      ends_at:
+        type: string
+      name:
+        maxLength: 160
+        type: string
+      starts_at:
+        type: string
+      type:
+        enum:
+        - points
+        - stamp
+        - tier
+        - birthday
+        - welcome
+        - referral
+        - happy_hour
+        - occasion
+        type: string
+    required:
+    - name
+    - type
+    type: object
+  internal_handler.promotionRequest:
+    properties:
+      active:
+        type: boolean
+      amount_cents:
+        minimum: 0
+        type: integer
+      auto_apply:
+        type: boolean
+      code:
+        maxLength: 60
+        type: string
+      ends_at:
+        type: string
+      kind:
+        enum:
+        - percent
+        - amount
+        type: string
+      max_discount_cents:
+        minimum: 0
+        type: integer
+      min_spend_cents:
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 160
+        type: string
+      per_guest_limit:
+        minimum: 0
+        type: integer
+      percent_bps:
+        maximum: 10000
+        minimum: 0
+        type: integer
+      starts_at:
+        type: string
+      usage_limit:
+        minimum: 0
+        type: integer
+    required:
+    - kind
+    - name
+    type: object
+  internal_handler.redeemRequest:
+    properties:
+      program_id:
+        type: string
+    required:
+    - program_id
     type: object
   internal_handler.refreshRequest:
     properties:
@@ -1261,6 +1409,460 @@ paths:
       summary: Void an invoice
       tags:
       - invoices
+  /loyalty/guests:
+    get:
+      parameters:
+      - description: lifecycle stage
+        in: query
+        name: stage
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List guests
+      tags:
+      - loyalty
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: guest
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.guestRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a guest
+      tags:
+      - loyalty
+  /loyalty/guests/{id}:
+    delete:
+      parameters:
+      - description: guest id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a guest
+      tags:
+      - loyalty
+    get:
+      parameters:
+      - description: guest id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a guest
+      tags:
+      - loyalty
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: guest id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: guest
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.guestRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a guest
+      tags:
+      - loyalty
+  /loyalty/guests/{id}/redeem:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: guest id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: redeem
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.redeemRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Redeem guest points
+      tags:
+      - loyalty
+  /loyalty/guests/{id}/rewards:
+    get:
+      parameters:
+      - description: guest id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a guest's rewards ledger
+      tags:
+      - loyalty
+  /loyalty/invoices/{id}/auto-discount:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: guest
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.autoDiscountRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Apply the best automatic discount
+      tags:
+      - loyalty
+  /loyalty/programs:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List loyalty programs
+      tags:
+      - loyalty
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: program
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.programRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a loyalty program
+      tags:
+      - loyalty
+  /loyalty/programs/{id}:
+    delete:
+      parameters:
+      - description: program id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a loyalty program
+      tags:
+      - loyalty
+    get:
+      parameters:
+      - description: program id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a loyalty program
+      tags:
+      - loyalty
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: program id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: program
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.programRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a loyalty program
+      tags:
+      - loyalty
+  /loyalty/programs/{id}/active:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: program id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: active
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.activeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Toggle a loyalty program
+      tags:
+      - loyalty
+  /loyalty/promotions:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List promotions
+      tags:
+      - loyalty
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: promotion
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.promotionRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a promotion
+      tags:
+      - loyalty
+  /loyalty/promotions/{id}:
+    delete:
+      parameters:
+      - description: promotion id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a promotion
+      tags:
+      - loyalty
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: promotion id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: promotion
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.promotionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a promotion
+      tags:
+      - loyalty
+  /loyalty/promotions/apply:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: apply
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.applyPromotionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Apply a promotion to an invoice
+      tags:
+      - loyalty
+  /loyalty/settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get loyalty lifecycle settings
+      tags:
+      - loyalty
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.lifecycleSettingsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Save loyalty lifecycle settings
+      tags:
+      - loyalty
   /me/calls:
     get:
       produces:

@@ -224,8 +224,13 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   [INVOICES.md](INVOICES.md). Guest-placed remote prepayment + ETA lands on top of this.
 - **Later — proximity notifications:** nudge a guest when near the venue; opt-in,
   no stored location trail. Design logged in [PERFECTIONISM_LEVEL_1.md](PERFECTIONISM_LEVEL_1.md).
-- **Phase 7 — Loyalty & guest lifecycle:** treats, appetizer codes, birthdays, reminders,
-  rewards (worker-driven).
+- **Phase 7 — Loyalty & guest lifecycle (done):** per-venue guest profiles with stats and
+  consent; owner-configured, config-driven programs (points, stamps, tiers, birthday,
+  welcome) each toggleable; promotions/discounts (percent/amount, caps, codes or auto)
+  that flow into the Phase 6 invoice; a points ledger; points redemption into single-use
+  codes; worker-driven journeys (welcome, win-back, birthday) and nightly stage
+  classification. Everything owner-tunable. Algorithms + contract in [LOYALTY.md](LOYALTY.md).
+  The locale-aware occasion calendar is deferred (manual date ranges work today).
 - **Phase 8 — AI:** menu chat assistant (grounded), suggestions, the bot.
 - **Phase 9 — Subscriptions & control plane:** plans, billing, dedicated-instance provisioning.
 - **Phase 10 — Reporting & polish.**

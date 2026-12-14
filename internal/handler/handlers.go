@@ -21,4 +21,5 @@ type Handlers struct {
 	Public        *PublicHandler
 	Orders        *OrderHandler
 	Invoices      *InvoiceHandler
+	Loyalty       *LoyaltyHandler
 }

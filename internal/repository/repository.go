@@ -289,6 +289,68 @@ type InvoiceRepository interface {
 	ListPaymentsByInvoice(ctx context.Context, invoiceID uuid.UUID) ([]domain.Payment, error)
 }
 
+// GuestFilter narrows a guest listing. Zero values mean "no filter".
+type GuestFilter struct {
+	Stage domain.GuestStage
+}
+
+// GuestRepository persists per-venue guest profiles and their aggregate stats.
+type GuestRepository interface {
+	Create(ctx context.Context, g *domain.Guest) error
+	GetByID(ctx context.Context, venueID, id uuid.UUID) (*domain.Guest, error)
+	GetByEmail(ctx context.Context, venueID uuid.UUID, email string) (*domain.Guest, error)
+	GetByPhone(ctx context.Context, venueID uuid.UUID, phone string) (*domain.Guest, error)
+	List(ctx context.Context, venueID uuid.UUID, f GuestFilter) ([]domain.Guest, error)
+	Update(ctx context.Context, g *domain.Guest) error
+	SoftDelete(ctx context.Context, venueID, id uuid.UUID) error
+
+	// ListInactive returns opted-in guests whose last visit is older than before
+	// and who have at least one visit, for win-back journeys.
+	ListInactive(ctx context.Context, venueID uuid.UUID, before time.Time) ([]domain.Guest, error)
+	// ListWithBirthday returns opted-in guests whose birthday falls on month/day,
+	// across all venues, for the birthday job.
+	ListWithBirthday(ctx context.Context, month, day int) ([]domain.Guest, error)
+	// ListAllActive returns non-deleted guests with at least one visit, for the
+	// nightly stage refresh (across all venues).
+	ListForStageRefresh(ctx context.Context) ([]domain.Guest, error)
+}
+
+// LoyaltyRepository persists loyalty programs, promotions and their usage, the
+// rewards ledger, per-guest program progress, and per-venue lifecycle settings.
+type LoyaltyRepository interface {
+	// Programs.
+	CreateProgram(ctx context.Context, p *domain.LoyaltyProgram) error
+	GetProgram(ctx context.Context, venueID, id uuid.UUID) (*domain.LoyaltyProgram, error)
+	ListPrograms(ctx context.Context, venueID uuid.UUID) ([]domain.LoyaltyProgram, error)
+	ListActiveProgramsByType(ctx context.Context, venueID uuid.UUID, t domain.ProgramType) ([]domain.LoyaltyProgram, error)
+	UpdateProgram(ctx context.Context, p *domain.LoyaltyProgram) error
+	SoftDeleteProgram(ctx context.Context, venueID, id uuid.UUID) error
+
+	// Promotions.
+	CreatePromotion(ctx context.Context, p *domain.Promotion) error
+	GetPromotion(ctx context.Context, venueID, id uuid.UUID) (*domain.Promotion, error)
+	GetPromotionByCode(ctx context.Context, venueID uuid.UUID, code string) (*domain.Promotion, error)
+	ListPromotions(ctx context.Context, venueID uuid.UUID) ([]domain.Promotion, error)
+	ListAutoPromotions(ctx context.Context, venueID uuid.UUID) ([]domain.Promotion, error)
+	UpdatePromotion(ctx context.Context, p *domain.Promotion) error
+	SoftDeletePromotion(ctx context.Context, venueID, id uuid.UUID) error
+	// RecordRedemption appends a redemption and bumps the promotion's used_count.
+	RecordRedemption(ctx context.Context, r *domain.PromotionRedemption) error
+	CountRedemptionsForGuest(ctx context.Context, promotionID, guestID uuid.UUID) (int, error)
+
+	// Rewards ledger + points balance (maintained together in one Tx).
+	AppendReward(ctx context.Context, r *domain.GuestReward) error
+	ListRewards(ctx context.Context, venueID, guestID uuid.UUID, limit int) ([]domain.GuestReward, error)
+
+	// Per-guest program progress (stamp counters).
+	GetProgress(ctx context.Context, guestID, programID uuid.UUID) (int, error)
+	SetProgress(ctx context.Context, venueID, guestID, programID uuid.UUID, counter int) error
+
+	// Per-venue lifecycle settings.
+	GetSettings(ctx context.Context, venueID uuid.UUID) (*domain.LifecycleConfig, error)
+	SaveSettings(ctx context.Context, venueID uuid.UUID, cfg domain.LifecycleConfig) error
+}
+
 // WaiterCallRepository persists guest "call a waiter" requests raised from a
 // table's QR, and the distribution engine's assignment of them.
 type WaiterCallRepository interface {

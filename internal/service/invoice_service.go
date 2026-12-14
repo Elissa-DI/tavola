@@ -31,7 +31,19 @@ type InvoiceService struct {
 	brand     receipt.Brand // location/website/support defaults; Name set per venue
 	currency  string
 	tx        repository.Tx
+	observer  InvoicePaidObserver
 }
+
+// InvoicePaidObserver is notified after an invoice is fully paid, for
+// cross-cutting concerns such as loyalty accrual. Best-effort: it runs after the
+// payment has committed and its failures must not affect the payment.
+type InvoicePaidObserver interface {
+	InvoicePaid(ctx context.Context, venueID uuid.UUID, inv *domain.Invoice)
+}
+
+// SetPaidObserver registers an observer notified when an invoice is fully paid.
+// Optional; left unset, payment proceeds with no observer.
+func (s *InvoiceService) SetPaidObserver(o InvoicePaidObserver) { s.observer = o }
 
 // NewInvoiceService constructs an InvoiceService.
 func NewInvoiceService(
@@ -372,6 +384,9 @@ func (s *InvoiceService) Pay(ctx context.Context, venueID, id uuid.UUID, in PayI
 
 	if fullyPaid {
 		s.sendReceipt(ctx, venueID, inv.ID, "")
+		if s.observer != nil {
+			s.observer.InvoicePaid(ctx, venueID, inv)
+		}
 	}
 	return s.Get(ctx, venueID, id)
 }
