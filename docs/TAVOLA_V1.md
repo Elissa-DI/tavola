@@ -231,7 +231,10 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   codes; worker-driven journeys (welcome, win-back, birthday) and nightly stage
   classification. Everything owner-tunable. Algorithms + contract in [LOYALTY.md](LOYALTY.md).
   The locale-aware occasion calendar is deferred (manual date ranges work today).
-- **Phase 8 — AI:** menu chat assistant (grounded), suggestions, the bot.
+- **Phase 8 — AI:** menu chat assistant (grounded), suggestions, the bot. Built as a
+  separate self-hosted Python FastAPI service (free local open-weights LLM + RAG on
+  pgvector + own-trained predictive models), called fail-soft from the Go API and gated
+  by the `ai_assistant` module. Full build guide in [AI_ASSISTANT_GUIDE.md](AI_ASSISTANT_GUIDE.md).
 - **Phase 9 — Subscriptions & control plane:** plans, billing, dedicated-instance provisioning.
 - **Phase 10 — Reporting & polish.**
 
