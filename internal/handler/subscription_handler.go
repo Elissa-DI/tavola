@@ -97,7 +97,7 @@ func (h *SubscriptionHandler) Assign(c *gin.Context) {
 
 type stateRequest struct {
 	State     string `json:"state" validate:"required,oneof=trialing active past_due canceled"`
-	GraceDays int    `json:"grace_days" validate:"omitempty,min=0,max=90"`
+	GraceDays *int   `json:"grace_days" validate:"omitempty,min=0,max=90"`
 }
 
 // SetState changes a subscription's lifecycle state.

@@ -135,15 +135,20 @@ func (s *SubscriptionService) Assign(ctx context.Context, venueID uuid.UUID, in 
 	return s.subs.GetByVenue(ctx, venueID)
 }
 
-// SetStateInput changes a subscription's lifecycle state.
+// SetStateInput changes a subscription's lifecycle state. GraceDays is only read
+// for past_due: nil means the default window, an explicit 0 means no grace
+// (optional features drop at once).
 type SetStateInput struct {
 	State     domain.SubscriptionState
-	GraceDays int // for past_due: how long optional features survive
+	GraceDays *int
 }
 
+// defaultGraceDays is the past_due grace window when the caller omits one.
+const defaultGraceDays = 7
+
 // SetState moves a subscription between states. past_due sets a grace window
-// (default 7 days) during which optional features still apply; canceled stamps
-// canceled_at and drops optional features at once.
+// (default 7 days, or the caller's GraceDays) during which optional features
+// still apply; canceled stamps canceled_at and drops optional features at once.
 func (s *SubscriptionService) SetState(ctx context.Context, venueID uuid.UUID, in SetStateInput) (*domain.Subscription, error) {
 	if !domain.ValidSubscriptionState(in.State) {
 		return nil, fmt.Errorf("%w: unknown subscription state %q", domain.ErrInvalidInput, in.State)
@@ -156,9 +161,9 @@ func (s *SubscriptionService) SetState(ctx context.Context, venueID uuid.UUID, i
 	sub.State = in.State
 	switch in.State {
 	case domain.SubPastDue:
-		days := in.GraceDays
-		if days <= 0 {
-			days = 7
+		days := defaultGraceDays
+		if in.GraceDays != nil {
+			days = *in.GraceDays
 		}
 		grace := now.Add(time.Duration(days) * 24 * time.Hour)
 		sub.GraceUntil = &grace
