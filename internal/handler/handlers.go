@@ -20,4 +20,5 @@ type Handlers struct {
 	Tables        *TableHandler
 	Public        *PublicHandler
 	Orders        *OrderHandler
+	Invoices      *InvoiceHandler
 }

@@ -110,6 +110,8 @@ func respondError(c *gin.Context, err error) {
 		response.Forbidden(c, "feature is not enabled for this venue")
 	case errors.Is(err, domain.ErrSubscription):
 		response.Forbidden(c, "subscription required or expired")
+	case errors.Is(err, domain.ErrPaymentFailed):
+		response.PaymentRequired(c, err.Error())
 	default:
 		log.Error().Err(err).Str("path", c.FullPath()).Msg("unhandled service error")
 		response.InternalError(c, "internal server error")

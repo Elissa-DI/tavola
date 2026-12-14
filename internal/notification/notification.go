@@ -31,6 +31,9 @@ type Request struct {
 	HTMLBody string // optional rich HTML body for the email channel; falls back to Body
 	Template string // optional template name, for the audit log
 	Metadata map[string]any
+
+	// Attachments ride along with the email channel (e.g. a PDF receipt).
+	Attachments []email.Attachment
 }
 
 // Notifier sends notifications. It is the stable dependency other services use.
@@ -109,6 +112,9 @@ func (d *Dispatcher) send(ctx context.Context, ch domain.NotificationChannel, re
 		body := req.Body
 		if req.HTMLBody != "" {
 			body = req.HTMLBody
+		}
+		if len(req.Attachments) > 0 {
+			return d.emailSender.SendWithAttachments(ctx, req.Email, req.Subject, body, req.Attachments)
 		}
 		return d.emailSender.Send(ctx, req.Email, req.Subject, body)
 	case domain.ChannelSMS:

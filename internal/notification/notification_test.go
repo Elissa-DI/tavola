@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Elissa-DI/tavola/internal/domain"
+	"github.com/Elissa-DI/tavola/internal/email"
 )
 
 // fakeRepo is an in-memory NotificationRepository for tests.
@@ -49,6 +50,14 @@ type fakeEmail struct {
 }
 
 func (e *fakeEmail) Send(context.Context, string, string, string) error {
+	e.calls++
+	if e.fail {
+		return errors.New("smtp down")
+	}
+	return nil
+}
+
+func (e *fakeEmail) SendWithAttachments(context.Context, string, string, string, []email.Attachment) error {
 	e.calls++
 	if e.fail {
 		return errors.New("smtp down")

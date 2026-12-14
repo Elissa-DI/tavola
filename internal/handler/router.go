@@ -173,6 +173,18 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/calls/:id/acknowledge", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.AcknowledgeCall)
 				gated.POST("/calls/:id/resolve", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.ResolveCall)
 			}
+			// Invoices & payments: bill an order, settle via a provider, refund, receipts.
+			if h.Invoices != nil {
+				gated.POST("/invoices", middleware.RequirePermission(domain.PermInvoicesManage), h.Invoices.Create)
+				gated.GET("/invoices", middleware.RequirePermission(domain.PermInvoicesView), h.Invoices.List)
+				gated.GET("/invoices/:id", middleware.RequirePermission(domain.PermInvoicesView), h.Invoices.Get)
+				gated.GET("/invoices/:id/receipt.pdf", middleware.RequirePermission(domain.PermInvoicesView), h.Invoices.DownloadReceipt)
+				gated.POST("/invoices/:id/receipt", middleware.RequirePermission(domain.PermInvoicesView), h.Invoices.SendReceipt)
+				gated.PATCH("/invoices/:id/charges", middleware.RequirePermission(domain.PermInvoicesManage), h.Invoices.SetCharges)
+				gated.POST("/invoices/:id/void", middleware.RequirePermission(domain.PermInvoicesManage), h.Invoices.Void)
+				gated.POST("/invoices/:id/pay", middleware.RequirePermission(domain.PermInvoicesManage), h.Invoices.Pay)
+				gated.POST("/invoices/:id/refund", middleware.RequirePermission(domain.PermInvoicesRefund), h.Invoices.Refund)
+			}
 		}
 	}
 }

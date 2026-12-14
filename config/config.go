@@ -35,7 +35,23 @@ type Config struct {
 	Captcha  CaptchaConfig
 	MFA      MFAConfig
 	OAuth    OAuthConfig
+	Payment  PaymentConfig
 }
+
+// PaymentConfig configures payment collection. The manual provider (cash, card
+// terminal, bank transfer) is always available and is the default. An online
+// gateway is wired only when GatewayAPIKey is set; until then its charges fail
+// loudly rather than silently succeeding.
+type PaymentConfig struct {
+	DefaultProvider      string // provider used when a payment names none
+	Currency             string // default invoice currency
+	GatewayName          string // e.g. "stripe"; the name the gateway resolves by
+	GatewayAPIKey        string
+	GatewayWebhookSecret string
+}
+
+// GatewayEnabled reports whether an online gateway is configured.
+func (p PaymentConfig) GatewayEnabled() bool { return p.GatewayAPIKey != "" }
 
 // MFAConfig holds secrets for multi-factor auth. EncryptionKey protects TOTP
 // seeds at rest; it must be strong and stable (rotating it invalidates all
@@ -285,6 +301,13 @@ func Load() (*Config, error) {
 		OAuth: OAuthConfig{
 			GoogleClientID: getEnv("OAUTH_GOOGLE_CLIENT_ID", ""),
 			AppleClientID:  getEnv("OAUTH_APPLE_CLIENT_ID", ""),
+		},
+		Payment: PaymentConfig{
+			DefaultProvider:      getEnv("PAYMENT_DEFAULT_PROVIDER", "manual"),
+			Currency:             getEnv("PAYMENT_CURRENCY", "USD"),
+			GatewayName:          getEnv("PAYMENT_GATEWAY_NAME", "gateway"),
+			GatewayAPIKey:        getEnv("PAYMENT_GATEWAY_API_KEY", ""),
+			GatewayWebhookSecret: getEnv("PAYMENT_GATEWAY_WEBHOOK_SECRET", ""),
 		},
 	}
 

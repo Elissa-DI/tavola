@@ -36,4 +36,9 @@ var (
 	ErrTenantMismatch = errors.New("resource belongs to another tenant")
 	ErrSubscription   = errors.New("subscription required or expired")
 	ErrModuleDisabled = errors.New("feature module is not enabled")
+
+	// Payments
+	// ErrPaymentFailed signals a payment provider declined or could not process
+	// the charge (as opposed to bad input, which is ErrInvalidInput).
+	ErrPaymentFailed = errors.New("payment failed")
 )

@@ -94,3 +94,58 @@ It explicitly does **not** yet anonymize, because doing erasure *wrong* (missing
 table, breaking an FK, destroying a required financial record) is worse than
 deferring it. The endpoint is marked in code with a `TODO(perfectionism-1)`
 pointing here. **Do not claim erasure compliance until this spec is met.**
+
+---
+
+# Proximity notifications — "you're near us"
+
+> **Status: DESIGN / DEFERRED.** Nothing ships for this yet. This section is the
+> contract for the work when we pick it up.
+
+## What it is
+
+Notify a guest when they are physically **near a venue** — e.g. "You're close to
+The Copper Tap — your table is ready" / "Pop in, your usual is on" — the way
+retail and food apps nudge you as you approach a store. It layers on top of the
+existing notification dispatcher (email / SMS / in-app) and, for this feature,
+**push** as a new channel.
+
+## Why it's deferred (and must be done *properly*)
+
+Location is the most sensitive data we would ever touch, and getting it wrong is
+a privacy and trust disaster, not just a bug:
+
+- **Consent is explicit and revocable.** A guest must opt in per venue (or
+  per "follow"), and must be able to turn it off in one tap. No proximity
+  processing happens without a recorded, timestamped consent. Opt-out is
+  immediate and total.
+- **Never store raw location history.** We evaluate "is this guest inside the
+  geofence right now?" and discard the coordinate. We persist only the *event*
+  ("entered geofence at venue X at time T"), never a trail we could reconstruct
+  into someone's movements. No location columns that accumulate a path.
+- **Geofencing belongs on the device.** The client app registers the venue's
+  geofence (center + radius) with the OS and only calls us on enter/exit. We do
+  not continuously ingest coordinates server-side.
+- **Rate-limit and quiet hours.** At most one proximity nudge per guest per venue
+  per visit, with a cooldown (e.g. 6h) and venue-configurable quiet hours, so it
+  never becomes spam. Reuses the fatigue rules we build for loyalty reminders.
+- **Tie to the deletion spec.** Any consent record, device push token, or
+  geofence-event row stores a `user_id`/guest id and therefore **must** be added
+  to the erasure cascade table above in the same PR that creates it.
+
+## Rough shape (when built)
+
+- A venue carries an optional location (lat/lng + radius) — likely folded into the
+  venue or a `venue_locations` table; multi-site venues get several.
+- Guest opt-in + device push tokens (new `push_tokens`, `proximity_consents`).
+- `ChannelPush` added to the notification dispatcher with a provider adapter
+  (APNs / FCM) behind an interface, the same way payments get a provider base in
+  Phase 6.
+- A thin ingest endpoint for the device's geofence enter/exit event →
+  consent + cooldown + quiet-hours check → dispatch → record the event only.
+
+## Minimal acceptance before calling it "done"
+
+Opt-in recorded, opt-out instant and honoured, no raw coordinate ever persisted,
+cooldown + quiet hours enforced, and every new table wired into the erasure
+cascade.

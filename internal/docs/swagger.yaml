@@ -53,6 +53,34 @@ definitions:
     - current_password
     - new_password
     type: object
+  internal_handler.createInvoiceRequest:
+    properties:
+      discount_cents:
+        minimum: 0
+        type: integer
+      guest_email:
+        maxLength: 200
+        type: string
+      guest_name:
+        maxLength: 160
+        type: string
+      guest_phone:
+        maxLength: 40
+        type: string
+      notes:
+        maxLength: 1000
+        type: string
+      order_id:
+        type: string
+      tax_cents:
+        minimum: 0
+        type: integer
+      tip_cents:
+        minimum: 0
+        type: integer
+    required:
+    - order_id
+    type: object
   internal_handler.createOrderRequest:
     properties:
       guest_name:
@@ -315,6 +343,32 @@ definitions:
     - menu_item_id
     - quantity
     type: object
+  internal_handler.payRequest:
+    properties:
+      amount_cents:
+        minimum: 0
+        type: integer
+      idempotency_key:
+        maxLength: 120
+        type: string
+      method:
+        enum:
+        - cash
+        - card
+        - mobile_money
+        - bank_transfer
+        - other
+        type: string
+      provider:
+        maxLength: 40
+        type: string
+      reference:
+        maxLength: 200
+        type: string
+    required:
+    - idempotency_key
+    - method
+    type: object
   internal_handler.platformLoginRequest:
     properties:
       email:
@@ -332,6 +386,15 @@ definitions:
     required:
     - refresh_token
     type: object
+  internal_handler.refundRequest:
+    properties:
+      amount_cents:
+        minimum: 0
+        type: integer
+      reason:
+        maxLength: 500
+        type: string
+    type: object
   internal_handler.resetPasswordRequest:
     properties:
       new_password:
@@ -344,6 +407,12 @@ definitions:
     - new_password
     - token
     type: object
+  internal_handler.sendReceiptRequest:
+    properties:
+      email:
+        maxLength: 200
+        type: string
+    type: object
   internal_handler.serveTimingRequest:
     properties:
       timing:
@@ -353,6 +422,18 @@ definitions:
         type: string
     required:
     - timing
+    type: object
+  internal_handler.setChargesRequest:
+    properties:
+      discount_cents:
+        minimum: 0
+        type: integer
+      tax_cents:
+        minimum: 0
+        type: integer
+      tip_cents:
+        minimum: 0
+        type: integer
     type: object
   internal_handler.setUserStatusRequest:
     properties:
@@ -969,6 +1050,217 @@ paths:
       summary: Health check
       tags:
       - health
+  /invoices:
+    get:
+      parameters:
+      - description: invoice status
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List invoices
+      tags:
+      - invoices
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: invoice
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createInvoiceRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create an invoice for an order
+      tags:
+      - invoices
+  /invoices/{id}:
+    get:
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get an invoice
+      tags:
+      - invoices
+  /invoices/{id}/charges:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: charges
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.setChargesRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set invoice charges
+      tags:
+      - invoices
+  /invoices/{id}/pay:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: payment
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.payRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Pay an invoice
+      tags:
+      - invoices
+  /invoices/{id}/receipt:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: email
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.sendReceiptRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Send an invoice receipt
+      tags:
+      - invoices
+  /invoices/{id}/receipt.pdf:
+    get:
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/pdf
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+      security:
+      - BearerAuth: []
+      summary: Download an invoice receipt (PDF)
+      tags:
+      - invoices
+  /invoices/{id}/refund:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: refund
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.refundRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Refund an invoice
+      tags:
+      - invoices
+  /invoices/{id}/void:
+    post:
+      parameters:
+      - description: invoice id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Void an invoice
+      tags:
+      - invoices
   /me/calls:
     get:
       produces:

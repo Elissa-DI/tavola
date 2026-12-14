@@ -67,6 +67,12 @@ func Unauthorized(c *gin.Context, message string) {
 	fail(c, http.StatusUnauthorized, message, nil)
 }
 
+// PaymentRequired writes a 402 response (a payment was declined or could not
+// be processed by the provider).
+func PaymentRequired(c *gin.Context, message string) {
+	fail(c, http.StatusPaymentRequired, message, nil)
+}
+
 // Forbidden writes a 403 response.
 func Forbidden(c *gin.Context, message string) {
 	fail(c, http.StatusForbidden, message, nil)

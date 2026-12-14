@@ -27,6 +27,8 @@ import (
 	"github.com/Elissa-DI/tavola/internal/handler"
 	"github.com/Elissa-DI/tavola/internal/middleware"
 	"github.com/Elissa-DI/tavola/internal/notification"
+	"github.com/Elissa-DI/tavola/internal/payment"
+	"github.com/Elissa-DI/tavola/internal/receipt"
 	"github.com/Elissa-DI/tavola/internal/repository/postgres"
 	"github.com/Elissa-DI/tavola/internal/scheduler"
 	"github.com/Elissa-DI/tavola/internal/security"
@@ -111,6 +113,7 @@ func main() {
 		orderRepo := postgres.NewOrderRepo(store)
 		waiterRepo := postgres.NewWaiterRepo(store)
 		waiterCallRepo := postgres.NewWaiterCallRepo(store)
+		invoiceRepo := postgres.NewInvoiceRepo(store)
 
 		// Seed the permission catalog (idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -188,6 +191,30 @@ func main() {
 		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo, waiterRepo, waiterCallRepo, dispatcher)
 		orderSvc := service.NewOrderService(orderRepo, menuRepo, tableRepo, waiterRepo, waiterCallRepo, dispatcher, store)
 
+		// Payments: a provider registry. The manual provider (cash/terminal/bank
+		// transfer) is always available and the default; an online gateway is added
+		// only when credentials are configured.
+		providers := []payment.Provider{payment.NewManualProvider()}
+		if cfg.Payment.GatewayEnabled() {
+			providers = append(providers, payment.NewGatewayProvider(payment.GatewayConfig{
+				Name:          cfg.Payment.GatewayName,
+				APIKey:        cfg.Payment.GatewayAPIKey,
+				WebhookSecret: cfg.Payment.GatewayWebhookSecret,
+			}))
+			log.Info().Str("gateway", cfg.Payment.GatewayName).Msg("online payment gateway registered")
+		} else {
+			log.Warn().Msg("no payment gateway configured — only the manual provider is available")
+		}
+		paymentRegistry := payment.NewRegistry(cfg.Payment.DefaultProvider, providers...)
+		receiptBrand := receipt.Brand{
+			Name:         cfg.Email.BrandName,
+			Location:     cfg.Email.Location,
+			Website:      cfg.Email.Website,
+			SupportEmail: cfg.Email.SupportEmail,
+		}
+		invoiceSvc := service.NewInvoiceService(invoiceRepo, orderRepo, venueRepo, paymentRegistry,
+			dispatcher, mailBuilder, receiptBrand, cfg.Payment.Currency, store)
+
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).
 		if err := platformAuthSvc.Bootstrap(ctx); err != nil {
@@ -213,6 +240,7 @@ func main() {
 		h.Tables = handler.NewTableHandler(tableSvc)
 		h.Public = handler.NewPublicHandler(publicMenuSvc)
 		h.Orders = handler.NewOrderHandler(orderSvc)
+		h.Invoices = handler.NewInvoiceHandler(invoiceSvc)
 
 		// Middleware deps that require the DB.
 		deps.Audit = auditSvc

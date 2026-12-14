@@ -261,6 +261,34 @@ type WaiterRepository interface {
 	LeastLoadedAvailable(ctx context.Context, venueID uuid.UUID) (*uuid.UUID, error)
 }
 
+// InvoiceFilter narrows an invoice listing. Zero values mean "no filter".
+type InvoiceFilter struct {
+	Status domain.InvoiceStatus
+}
+
+// InvoiceRepository persists invoices, their snapshotted line items, and the
+// payments taken against them. Multi-table writes are composed by the service
+// inside a Tx. All reads are tenant-scoped.
+type InvoiceRepository interface {
+	// NextNumber atomically allocates the venue's next invoice sequence value.
+	// Must be called inside the same Tx that inserts the invoice.
+	NextNumber(ctx context.Context, venueID uuid.UUID) (int64, error)
+
+	CreateInvoice(ctx context.Context, inv *domain.Invoice) error
+	GetInvoice(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error)
+	// GetActiveByOrder returns the order's non-void invoice, or ErrNotFound.
+	GetActiveByOrder(ctx context.Context, venueID, orderID uuid.UUID) (*domain.Invoice, error)
+	ListInvoices(ctx context.Context, venueID uuid.UUID, f InvoiceFilter) ([]domain.Invoice, error)
+	UpdateInvoice(ctx context.Context, inv *domain.Invoice) error
+
+	CreateInvoiceItem(ctx context.Context, it *domain.InvoiceItem) error
+	ListItemsByInvoice(ctx context.Context, invoiceID uuid.UUID) ([]domain.InvoiceItem, error)
+
+	CreatePayment(ctx context.Context, p *domain.Payment) error
+	GetPaymentByIdempotencyKey(ctx context.Context, venueID uuid.UUID, key string) (*domain.Payment, error)
+	ListPaymentsByInvoice(ctx context.Context, invoiceID uuid.UUID) ([]domain.Payment, error)
+}
+
 // WaiterCallRepository persists guest "call a waiter" requests raised from a
 // table's QR, and the distribution engine's assignment of them.
 type WaiterCallRepository interface {

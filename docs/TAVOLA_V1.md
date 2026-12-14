@@ -216,8 +216,14 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
 - **Later — AI camera occupancy:** auto-detect table/room availability with no human
   input; writes the same table-state field. Design logged in
   [FUTURE_AI_TABLE_MONITORING.md](FUTURE_AI_TABLE_MONITORING.md).
-- **Phase 6 — Invoices & payments:** bills, split, tips, idempotent payments; remote
-  prepayment + ETA.
+- **Phase 6 — Invoices & payments (done):** a bill per order with line items snapshotted
+  from the order, tax/tip/discount, gap-free per-venue numbering, split (partial) and
+  idempotent payments through a pluggable provider (manual cash/terminal now; an online
+  gateway plugs into the same interface), refunds, a fully-paid order marked completed,
+  and a PDF receipt emailed on payment (plus an on-demand download). Contract in
+  [INVOICES.md](INVOICES.md). Guest-placed remote prepayment + ETA lands on top of this.
+- **Later — proximity notifications:** nudge a guest when near the venue; opt-in,
+  no stored location trail. Design logged in [PERFECTIONISM_LEVEL_1.md](PERFECTIONISM_LEVEL_1.md).
 - **Phase 7 — Loyalty & guest lifecycle:** treats, appetizer codes, birthdays, reminders,
   rewards (worker-driven).
 - **Phase 8 — AI:** menu chat assistant (grounded), suggestions, the bot.
