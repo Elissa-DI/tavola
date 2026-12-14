@@ -222,6 +222,119 @@ func (h *OrderHandler) SetTicketStatus(c *gin.Context) {
 	response.OK(c, tk)
 }
 
+type serveTimingRequest struct {
+	Timing string `json:"timing" validate:"required,oneof=immediate with_order"`
+}
+
+// SetServeTiming sets whether a ticket serves immediately or waits for the rest
+// of the order (the waiter's answer to "drinks now or with your food?").
+// @Summary  Set ticket serve timing
+// @Tags     orders
+// @Accept   json
+// @Produce  json
+// @Security BearerAuth
+// @Param    id path string true "ticket id"
+// @Param    body body serveTimingRequest true "timing"
+// @Success  200 {object} response.Response
+// @Router   /tickets/{id}/serve-timing [patch]
+func (h *OrderHandler) SetServeTiming(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req serveTimingRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	vid, _ := venueID(c)
+	tk, err := h.orders.SetTicketServeTiming(c.Request.Context(), vid, id, domain.ServeTiming(req.Timing))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, tk)
+}
+
+// ListCalls returns the venue's waiter calls (active unless ?all=true).
+// @Summary  List waiter calls
+// @Tags     orders
+// @Produce  json
+// @Security BearerAuth
+// @Param    all query bool false "include resolved"
+// @Success  200 {object} response.Response
+// @Router   /calls [get]
+func (h *OrderHandler) ListCalls(c *gin.Context) {
+	vid, _ := venueID(c)
+	out, err := h.orders.ListCalls(c.Request.Context(), vid, c.Query("all") == "true")
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"calls": out})
+}
+
+// MyCalls returns the signed-in waiter's active calls.
+// @Summary  My waiter calls
+// @Tags     orders
+// @Produce  json
+// @Security BearerAuth
+// @Success  200 {object} response.Response
+// @Router   /me/calls [get]
+func (h *OrderHandler) MyCalls(c *gin.Context) {
+	vid, _ := venueID(c)
+	uid, _ := actorUserID(c)
+	out, err := h.orders.MyCalls(c.Request.Context(), vid, uid)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"calls": out})
+}
+
+// AcknowledgeCall marks a call as being handled.
+// @Summary  Acknowledge a waiter call
+// @Tags     orders
+// @Produce  json
+// @Security BearerAuth
+// @Param    id path string true "call id"
+// @Success  200 {object} response.Response
+// @Router   /calls/{id}/acknowledge [post]
+func (h *OrderHandler) AcknowledgeCall(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	vid, _ := venueID(c)
+	call, err := h.orders.AcknowledgeCall(c.Request.Context(), vid, id)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, call)
+}
+
+// ResolveCall closes a waiter call.
+// @Summary  Resolve a waiter call
+// @Tags     orders
+// @Produce  json
+// @Security BearerAuth
+// @Param    id path string true "call id"
+// @Success  200 {object} response.Response
+// @Router   /calls/{id}/resolve [post]
+func (h *OrderHandler) ResolveCall(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	vid, _ := venueID(c)
+	call, err := h.orders.ResolveCall(c.Request.Context(), vid, id)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, call)
+}
+
 type availabilityRequest struct {
 	Available bool `json:"available"`
 }

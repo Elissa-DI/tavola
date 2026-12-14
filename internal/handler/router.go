@@ -32,6 +32,9 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 		pub := v1.Group("/public")
 		pub.GET("/venues/:slug/menu", h.Public.Menu)
 		pub.GET("/venues/:slug/tables/:code", h.Public.ResolveTable)
+		// Guest "call a waiter" — unauthenticated, so rate-limited per client.
+		pub.POST("/venues/:slug/tables/:code/call-waiter",
+			middleware.RateLimit(deps.Redis, middleware.PublicLimiter), h.Public.CallWaiter)
 	}
 
 	// --- Platform super-admin (Tavola staff) ---
@@ -161,8 +164,14 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/orders/:id/cancel", middleware.RequirePermission(domain.PermOrdersCancel), h.Orders.Cancel)
 				gated.GET("/tickets", middleware.RequirePermission(domain.PermOrdersView), h.Orders.ListTickets)
 				gated.PATCH("/tickets/:id/status", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetTicketStatus)
+				gated.PATCH("/tickets/:id/serve-timing", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetServeTiming)
 				gated.PUT("/me/waiter-availability", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetWaiterAvailability)
 				gated.GET("/me/tickets", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.MyTickets)
+				// Call-a-waiter management (raised by guests from the QR surface).
+				gated.GET("/calls", middleware.RequirePermission(domain.PermOrdersView), h.Orders.ListCalls)
+				gated.GET("/me/calls", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.MyCalls)
+				gated.POST("/calls/:id/acknowledge", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.AcknowledgeCall)
+				gated.POST("/calls/:id/resolve", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.ResolveCall)
 			}
 		}
 	}

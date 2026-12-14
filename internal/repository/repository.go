@@ -260,3 +260,15 @@ type WaiterRepository interface {
 	// are available. active-ticket counts are computed from the tickets table.
 	LeastLoadedAvailable(ctx context.Context, venueID uuid.UUID) (*uuid.UUID, error)
 }
+
+// WaiterCallRepository persists guest "call a waiter" requests raised from a
+// table's QR, and the distribution engine's assignment of them.
+type WaiterCallRepository interface {
+	Create(ctx context.Context, c *domain.WaiterCall) error
+	GetByID(ctx context.Context, venueID, id uuid.UUID) (*domain.WaiterCall, error)
+	// List returns the venue's calls; when activeOnly, only pending/acknowledged.
+	List(ctx context.Context, venueID uuid.UUID, activeOnly bool) ([]domain.WaiterCall, error)
+	// ListForWaiter returns a waiter's active calls (pending/acknowledged).
+	ListForWaiter(ctx context.Context, venueID, waiterID uuid.UUID) ([]domain.WaiterCall, error)
+	SetStatus(ctx context.Context, venueID, id uuid.UUID, status domain.WaiterCallStatus, at time.Time) error
+}

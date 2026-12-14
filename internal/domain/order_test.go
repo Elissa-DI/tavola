@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/uuid"
+)
 
 func TestCanTransitionTicket(t *testing.T) {
 	allow := []struct{ from, to TicketStatus }{
@@ -42,6 +46,39 @@ func TestOrderStatusIsTerminal(t *testing.T) {
 		if s.IsTerminal() {
 			t.Fatalf("%s must not be terminal", s)
 		}
+	}
+}
+
+func TestTicketHeld(t *testing.T) {
+	// A ready, with_order, unassigned ticket is held.
+	held := Ticket{Status: TicketReady, ServeTiming: ServeWithOrder}
+	if !held.Held() {
+		t.Fatal("a ready with_order unassigned ticket should be held")
+	}
+	// Assigned → released, not held.
+	uid := uuid.New()
+	assigned := Ticket{Status: TicketReady, ServeTiming: ServeWithOrder, AssignedWaiterID: &uid}
+	if assigned.Held() {
+		t.Fatal("an assigned ticket is not held")
+	}
+	// Immediate → never held.
+	imm := Ticket{Status: TicketReady, ServeTiming: ServeImmediate}
+	if imm.Held() {
+		t.Fatal("an immediate ticket is never held")
+	}
+	// Not ready → not held.
+	prep := Ticket{Status: TicketPreparing, ServeTiming: ServeWithOrder}
+	if prep.Held() {
+		t.Fatal("a non-ready ticket is not held")
+	}
+}
+
+func TestValidServeTiming(t *testing.T) {
+	if !ValidServeTiming(ServeImmediate) || !ValidServeTiming(ServeWithOrder) {
+		t.Fatal("immediate and with_order must be valid")
+	}
+	if ValidServeTiming(ServeTiming("whenever")) {
+		t.Fatal("unknown serve timing should be invalid")
 	}
 }
 

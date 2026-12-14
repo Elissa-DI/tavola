@@ -722,6 +722,104 @@ const docTemplate = `{
                 }
             }
         },
+        "/calls": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "List waiter calls",
+                "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "include resolved",
+                        "name": "all",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/calls/{id}/acknowledge": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "Acknowledge a waiter call",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "call id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/calls/{id}/resolve": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "Resolve a waiter call",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "call id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Liveness probe plus readiness of optional dependencies.",
@@ -732,6 +830,30 @@ const docTemplate = `{
                     "health"
                 ],
                 "summary": "Health check",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/calls": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "My waiter calls",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1611,6 +1733,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/venues/{slug}/tables/{code}/call-waiter": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Call a waiter",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "table public code",
+                        "name": "code",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "optional note",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.callWaiterRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/roles": {
             "get": {
                 "security": [
@@ -2059,6 +2227,51 @@ const docTemplate = `{
                 }
             }
         },
+        "/tickets/{id}/serve-timing": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "Set ticket serve timing",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ticket id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "timing",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.serveTimingRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/tickets/{id}/status": {
             "patch": {
                 "security": [
@@ -2262,6 +2475,15 @@ const docTemplate = `{
             "properties": {
                 "available": {
                     "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.callWaiterRequest": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "type": "string",
+                    "maxLength": 280
                 }
             }
         },
@@ -2734,6 +2956,21 @@ const docTemplate = `{
                 },
                 "token": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.serveTimingRequest": {
+            "type": "object",
+            "required": [
+                "timing"
+            ],
+            "properties": {
+                "timing": {
+                    "type": "string",
+                    "enum": [
+                        "immediate",
+                        "with_order"
+                    ]
                 }
             }
         },

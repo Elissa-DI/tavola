@@ -131,6 +131,21 @@ func CanTransitionTicket(from, to TicketStatus) bool {
 	}
 }
 
+// ServeTiming decides when a ready ticket goes out. immediate = deliver as soon
+// as ready; with_order = hold until the whole order is ready, then go together
+// (e.g. drinks waiting for the food).
+type ServeTiming string
+
+const (
+	ServeImmediate ServeTiming = "immediate"
+	ServeWithOrder ServeTiming = "with_order"
+)
+
+// ValidServeTiming reports whether t is a known serve timing.
+func ValidServeTiming(t ServeTiming) bool {
+	return t == ServeImmediate || t == ServeWithOrder
+}
+
 // Ticket is the slice of an order routed to one station.
 type Ticket struct {
 	BaseEntity
@@ -138,6 +153,7 @@ type Ticket struct {
 	OrderID          uuid.UUID    `json:"order_id"`
 	StationID        *uuid.UUID   `json:"station_id,omitempty"`
 	Status           TicketStatus `json:"status"`
+	ServeTiming      ServeTiming  `json:"serve_timing"`
 	AssignedWaiterID *uuid.UUID   `json:"assigned_waiter_id,omitempty"`
 	EstPrepMinutes   int          `json:"est_prep_minutes"`
 	QueuedAt         time.Time    `json:"queued_at"`
@@ -148,4 +164,34 @@ type Ticket struct {
 
 	// Populated on reads.
 	Items []OrderItem `json:"items,omitempty"`
+}
+
+// Held reports whether a ticket is ready but intentionally not yet dispatched,
+// waiting for the rest of its order to be ready.
+func (t Ticket) Held() bool {
+	return t.Status == TicketReady && t.ServeTiming == ServeWithOrder && t.AssignedWaiterID == nil
+}
+
+// WaiterCallStatus is the lifecycle of a guest's call for a waiter.
+type WaiterCallStatus string
+
+const (
+	CallPending      WaiterCallStatus = "pending"
+	CallAcknowledged WaiterCallStatus = "acknowledged"
+	CallResolved     WaiterCallStatus = "resolved"
+)
+
+// WaiterCall is a guest's request for a waiter, raised from a table's QR. The
+// distribution engine alerts an available waiter and records which table.
+type WaiterCall struct {
+	ID             uuid.UUID        `json:"id"`
+	VenueID        uuid.UUID        `json:"venue_id"`
+	TableID        *uuid.UUID       `json:"table_id,omitempty"`
+	TableLabel     string           `json:"table_label"`
+	WaiterID       *uuid.UUID       `json:"waiter_id,omitempty"`
+	Note           string           `json:"note,omitempty"`
+	Status         WaiterCallStatus `json:"status"`
+	CreatedAt      time.Time        `json:"created_at"`
+	AcknowledgedAt *time.Time       `json:"acknowledged_at,omitempty"`
+	ResolvedAt     *time.Time       `json:"resolved_at,omitempty"`
 }

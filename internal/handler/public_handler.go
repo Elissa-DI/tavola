@@ -50,3 +50,29 @@ func (h *PublicHandler) ResolveTable(c *gin.Context) {
 	}
 	response.OK(c, t)
 }
+
+type callWaiterRequest struct {
+	Note string `json:"note" validate:"max=280"`
+}
+
+// CallWaiter raises a staff alert from a scanned table (e.g. "we're ready to
+// order" or "the bill, please"). Unauthenticated and rate-limited.
+// @Summary  Call a waiter
+// @Tags     public
+// @Accept   json
+// @Produce  json
+// @Param    slug path string true "venue slug"
+// @Param    code path string true "table public code"
+// @Param    body body callWaiterRequest false "optional note"
+// @Success  200 {object} response.Response
+// @Router   /public/venues/{slug}/tables/{code}/call-waiter [post]
+func (h *PublicHandler) CallWaiter(c *gin.Context) {
+	var req callWaiterRequest
+	_ = c.ShouldBindJSON(&req) // body optional
+	res, err := h.public.CallWaiter(c.Request.Context(), c.Param("slug"), c.Param("code"), req.Note)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, res)
+}

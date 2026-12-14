@@ -23,6 +23,7 @@ type OrderService struct {
 	menu     repository.MenuRepository
 	tables   repository.TableRepository
 	waiters  repository.WaiterRepository
+	calls    repository.WaiterCallRepository
 	notifier notification.Notifier
 	tx       repository.Tx
 }
@@ -33,10 +34,17 @@ func NewOrderService(
 	menu repository.MenuRepository,
 	tables repository.TableRepository,
 	waiters repository.WaiterRepository,
+	calls repository.WaiterCallRepository,
 	notifier notification.Notifier,
 	tx repository.Tx,
 ) *OrderService {
-	return &OrderService{orders: orders, menu: menu, tables: tables, waiters: waiters, notifier: notifier, tx: tx}
+	return &OrderService{orders: orders, menu: menu, tables: tables, waiters: waiters, calls: calls, notifier: notifier, tx: tx}
+}
+
+// dispatchNote pairs an alerted waiter with the ticket, for post-commit notify.
+type dispatchNote struct {
+	waiterID uuid.UUID
+	ticket   domain.Ticket
 }
 
 // OrderLineInput is one requested line of a new order.
@@ -132,7 +140,8 @@ func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateO
 		tk := &domain.Ticket{
 			BaseEntity: domain.BaseEntity{ID: tid, CreatedAt: now, UpdatedAt: now},
 			VenueID:    venueID, OrderID: orderID, StationID: g.stationID,
-			Status: domain.TicketQueued, EstPrepMinutes: g.maxPrep, QueuedAt: now,
+			Status: domain.TicketQueued, ServeTiming: domain.ServeImmediate,
+			EstPrepMinutes: g.maxPrep, QueuedAt: now,
 		}
 		for _, oi := range g.items {
 			oi.TicketID = &tid
@@ -334,51 +343,77 @@ func (s *OrderService) AdvanceTicket(ctx context.Context, venueID, ticketID uuid
 	}
 	now := time.Now().UTC()
 	tk.Status = to
-	var dispatchTo *uuid.UUID
 	switch to {
 	case domain.TicketPreparing:
 		tk.PreparingAt = &now
 	case domain.TicketReady:
 		tk.ReadyAt = &now
-		// Dispatch to the lightest-loaded available waiter (best-effort).
-		if w, derr := s.waiters.LeastLoadedAvailable(ctx, venueID); derr == nil && w != nil {
-			tk.AssignedWaiterID = w
-			dispatchTo = w
-		}
 	case domain.TicketServed:
 		tk.ServedAt = &now
 	case domain.TicketCancelled:
 		tk.CancelledAt = &now
 	}
 
+	var notes []dispatchNote
 	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
+		// A ticket that is ready and wants immediate service dispatches now; a
+		// with_order ticket is held and released when the whole order is ready.
+		if to == domain.TicketReady && tk.ServeTiming == domain.ServeImmediate {
+			if note, err := s.assign(ctx, venueID, tk); err != nil {
+				return err
+			} else if note != nil {
+				notes = append(notes, *note)
+			}
+		}
 		if err := s.orders.UpdateTicket(ctx, tk); err != nil {
 			return err
 		}
-		return s.recomputeOrder(ctx, venueID, tk.OrderID, now)
+		released, err := s.recomputeOrder(ctx, venueID, tk.OrderID, now)
+		if err != nil {
+			return err
+		}
+		notes = append(notes, released...)
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if dispatchTo != nil {
-		s.notifyWaiter(ctx, venueID, *dispatchTo, tk)
+	for i := range notes {
+		s.notifyWaiter(ctx, venueID, notes[i].waiterID, &notes[i].ticket)
 	}
 	return s.orders.GetTicket(ctx, venueID, ticketID)
 }
 
-// recomputeOrder derives the order's status from its tickets and keeps the
-// dine-in table state in step (released to available once the order is done).
-func (s *OrderService) recomputeOrder(ctx context.Context, venueID, orderID uuid.UUID, now time.Time) error {
+// assign picks the lightest-loaded available waiter for a ready ticket and sets
+// it on the ticket struct (not persisted here). Returns a note to notify, or nil
+// when no waiter is available.
+func (s *OrderService) assign(ctx context.Context, venueID uuid.UUID, tk *domain.Ticket) (*dispatchNote, error) {
+	w, err := s.waiters.LeastLoadedAvailable(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, nil
+	}
+	tk.AssignedWaiterID = w
+	return &dispatchNote{waiterID: *w, ticket: *tk}, nil
+}
+
+// recomputeOrder derives the order's status from its tickets, releases any held
+// (with_order) tickets once the order is ready, and keeps the dine-in table
+// state in step (released to available once the order is done). It returns the
+// dispatch notes for any tickets it released.
+func (s *OrderService) recomputeOrder(ctx context.Context, venueID, orderID uuid.UUID, now time.Time) ([]dispatchNote, error) {
 	order, err := s.orders.GetOrder(ctx, venueID, orderID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if order.Status.IsTerminal() {
-		return nil
+		return nil, nil
 	}
 	tickets, err := s.orders.ListTicketsByOrder(ctx, orderID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var active, ready, served, started int
 	for _, t := range tickets {
@@ -420,16 +455,38 @@ func (s *OrderService) recomputeOrder(ctx context.Context, venueID, orderID uuid
 	}
 
 	if order.Status == prev {
-		return nil
+		return nil, nil
 	}
 	if err := s.orders.UpdateOrder(ctx, order); err != nil {
-		return err
+		return nil, err
 	}
 	// Release a dine-in table once the order is served/cancelled.
 	if order.TableID != nil && (order.Status == domain.OrderServed || order.Status == domain.OrderCancelled) {
 		_ = s.tables.SetState(ctx, venueID, *order.TableID, domain.TableAvailable, nil)
 	}
-	return nil
+
+	// When the order has just become ready, release any held (with_order)
+	// tickets so drinks go out together with the food.
+	var notes []dispatchNote
+	if order.Status == domain.OrderReady {
+		for i := range tickets {
+			t := tickets[i]
+			if !t.Held() {
+				continue
+			}
+			note, err := s.assign(ctx, venueID, &t)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.orders.UpdateTicket(ctx, &t); err != nil {
+				return nil, err
+			}
+			if note != nil {
+				notes = append(notes, *note)
+			}
+		}
+	}
+	return notes, nil
 }
 
 // Cancel cancels an order that has not yet been served, cancelling its live
@@ -479,11 +536,76 @@ func (s *OrderService) Cancel(ctx context.Context, venueID, orderID uuid.UUID, r
 	return s.Get(ctx, venueID, orderID)
 }
 
+// SetTicketServeTiming sets whether a ticket is served immediately when ready or
+// held to go out with the rest of the order (e.g. drinks with the food). This is
+// the waiter's answer to "drinks now or with your food?". Setting immediate on a
+// ticket that is already ready and held dispatches it right away.
+func (s *OrderService) SetTicketServeTiming(ctx context.Context, venueID, ticketID uuid.UUID, timing domain.ServeTiming) (*domain.Ticket, error) {
+	if !domain.ValidServeTiming(timing) {
+		return nil, fmt.Errorf("%w: invalid serve timing %q", domain.ErrInvalidInput, timing)
+	}
+	tk, err := s.orders.GetTicket(ctx, venueID, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	if tk.Status == domain.TicketServed || tk.Status == domain.TicketCancelled {
+		return nil, fmt.Errorf("%w: cannot change serve timing of a %s ticket", domain.ErrInvalidInput, tk.Status)
+	}
+	tk.ServeTiming = timing
+	var note *dispatchNote
+	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
+		// Switching a held, ready ticket to immediate releases it now.
+		if timing == domain.ServeImmediate && tk.Status == domain.TicketReady && tk.AssignedWaiterID == nil {
+			if n, err := s.assign(ctx, venueID, tk); err != nil {
+				return err
+			} else {
+				note = n
+			}
+		}
+		return s.orders.UpdateTicket(ctx, tk)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if note != nil {
+		s.notifyWaiter(ctx, venueID, note.waiterID, &note.ticket)
+	}
+	return s.orders.GetTicket(ctx, venueID, ticketID)
+}
+
 // --- waiter dispatch surface ---
 
 // SetWaiterAvailability toggles a staff member on/off shift for dispatch.
 func (s *OrderService) SetWaiterAvailability(ctx context.Context, venueID, userID uuid.UUID, available bool) error {
 	return s.waiters.SetAvailability(ctx, venueID, userID, available)
+}
+
+// --- call a waiter ---
+
+// ListCalls returns the venue's waiter calls (active-only unless all is true).
+func (s *OrderService) ListCalls(ctx context.Context, venueID uuid.UUID, all bool) ([]domain.WaiterCall, error) {
+	return s.calls.List(ctx, venueID, !all)
+}
+
+// MyCalls returns the signed-in waiter's active calls.
+func (s *OrderService) MyCalls(ctx context.Context, venueID, userID uuid.UUID) ([]domain.WaiterCall, error) {
+	return s.calls.ListForWaiter(ctx, venueID, userID)
+}
+
+// AcknowledgeCall marks a call as acknowledged (a waiter is on the way).
+func (s *OrderService) AcknowledgeCall(ctx context.Context, venueID, id uuid.UUID) (*domain.WaiterCall, error) {
+	if err := s.calls.SetStatus(ctx, venueID, id, domain.CallAcknowledged, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	return s.calls.GetByID(ctx, venueID, id)
+}
+
+// ResolveCall closes a call once the guest has been attended to.
+func (s *OrderService) ResolveCall(ctx context.Context, venueID, id uuid.UUID) (*domain.WaiterCall, error) {
+	if err := s.calls.SetStatus(ctx, venueID, id, domain.CallResolved, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	return s.calls.GetByID(ctx, venueID, id)
 }
 
 // MyTickets lists tickets currently assigned to a waiter that await delivery.

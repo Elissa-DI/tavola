@@ -64,6 +64,45 @@ the fewest active tickets, who is notified in-app. When every ticket of an order
 is served, the order becomes `served` and a dine-in table is released to
 `available`.
 
+## Serve coordination (drinks now vs. with the food)
+
+An order with drinks and food fans out to the bar and the kitchen, which finish
+at different times. Each ticket carries a `serve_timing`:
+
+- `immediate` (default) — dispatched to a waiter the moment it is `ready`.
+- `with_order` — when `ready` it is **held** (stays `ready`, unassigned) instead
+  of being dispatched. The held ticket is released — assigned to a waiter and the
+  waiter notified — automatically the moment the **whole order** reaches `ready`
+  (every ticket ready), so the drinks go out together with the food.
+
+`PATCH /tickets/{id}/serve-timing` (orders.update) — `{ "timing": "with_order" }`
+or `{ "timing": "immediate" }`. Setting a currently-held ready ticket back to
+`immediate` dispatches it right away. This is what the waiter records after
+asking the guest whether they want their drinks now or with the meal.
+
+## Call a waiter (from the QR table)
+
+A guest who scanned the table QR can summon a waiter without a staff token:
+
+`POST /public/venues/{slug}/tables/{code}/call-waiter` (public, rate-limited)
+
+```json
+{ "note": "Need some napkins please" }   // optional, max 280 chars
+```
+
+The call is routed through the same distribution engine (least-loaded available
+waiter), recorded, and the waiter is notified in-app **with the table label** so
+they know where to go. The guest only gets a neutral confirmation — staff
+identity is never exposed. If no waiter is on-shift the call is still recorded
+and `waiter_notified` is `false`.
+
+Staff side (orders.view / orders.update):
+- `GET /calls?all=` — active calls (or all with `all=true`), newest first, each
+  with its table label and note.
+- `GET /me/calls` — calls routed to you.
+- `POST /calls/{id}/acknowledge` — mark you're on it (stamps `acknowledged_at`).
+- `POST /calls/{id}/resolve` — mark handled (stamps `resolved_at`).
+
 ## Waiter dispatch
 
 - `PUT /me/waiter-availability` (orders.update) — `{ "available": true }` to go

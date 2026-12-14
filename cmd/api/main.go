@@ -110,6 +110,7 @@ func main() {
 		tableRepo := postgres.NewTableRepo(store)
 		orderRepo := postgres.NewOrderRepo(store)
 		waiterRepo := postgres.NewWaiterRepo(store)
+		waiterCallRepo := postgres.NewWaiterCallRepo(store)
 
 		// Seed the permission catalog (idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -184,8 +185,8 @@ func main() {
 		stationSvc := service.NewStationService(stationRepo)
 		menuSvc := service.NewMenuService(menuRepo, stationRepo, store)
 		tableSvc := service.NewTableService(tableRepo)
-		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo)
-		orderSvc := service.NewOrderService(orderRepo, menuRepo, tableRepo, waiterRepo, dispatcher, store)
+		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo, waiterRepo, waiterCallRepo, dispatcher)
+		orderSvc := service.NewOrderService(orderRepo, menuRepo, tableRepo, waiterRepo, waiterCallRepo, dispatcher, store)
 
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).

@@ -207,6 +207,12 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   (in-app notified), order status derived from tickets, and dine-in table state kept in
   step. Frontend contract in [ORDERS.md](ORDERS.md). Guest-placed remote ordering lands
   with payments.
+- **Phase 5.1 — Serve coordination & call-a-waiter (done):** per-ticket `serve_timing`
+  so a waiter can hold the drinks (`with_order`) to go out with the food — held ready
+  tickets release and dispatch automatically when the whole order is ready; plus a
+  public, rate-limited QR "call a waiter" that routes through the distribution engine
+  and shows the waiter which table (staff identity never exposed to the guest). Covered
+  in [ORDERS.md](ORDERS.md).
 - **Later — AI camera occupancy:** auto-detect table/room availability with no human
   input; writes the same table-state field. Design logged in
   [FUTURE_AI_TABLE_MONITORING.md](FUTURE_AI_TABLE_MONITORING.md).

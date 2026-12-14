@@ -23,6 +23,9 @@ var (
 	LoginLimiter  = Limiter{Name: "login", Limit: 10, Window: time.Minute}
 	SearchLimiter = Limiter{Name: "search", Limit: 60, Window: time.Minute}
 	AILimiter     = Limiter{Name: "ai", Limit: 20, Window: time.Minute}
+	// PublicLimiter guards unauthenticated guest actions (e.g. call-a-waiter)
+	// against spam from a single client.
+	PublicLimiter = Limiter{Name: "public", Limit: 6, Window: time.Minute}
 )
 
 // RateLimit enforces a fixed-window limit per client, keyed by limiter name +

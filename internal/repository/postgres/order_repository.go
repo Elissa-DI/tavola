@@ -100,12 +100,12 @@ func (r *OrderRepo) UpdateOrder(ctx context.Context, o *domain.Order) error {
 
 // --- tickets ---
 
-const ticketCols = `id, venue_id, order_id, station_id, status, assigned_waiter_id, est_prep_minutes,
+const ticketCols = `id, venue_id, order_id, station_id, status, serve_timing, assigned_waiter_id, est_prep_minutes,
 	queued_at, preparing_at, ready_at, served_at, cancelled_at, created_at, updated_at`
 
 func scanTicket(s scanner) (*domain.Ticket, error) {
 	var t domain.Ticket
-	err := s.Scan(&t.ID, &t.VenueID, &t.OrderID, &t.StationID, &t.Status, &t.AssignedWaiterID,
+	err := s.Scan(&t.ID, &t.VenueID, &t.OrderID, &t.StationID, &t.Status, &t.ServeTiming, &t.AssignedWaiterID,
 		&t.EstPrepMinutes, &t.QueuedAt, &t.PreparingAt, &t.ReadyAt, &t.ServedAt, &t.CancelledAt,
 		&t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
@@ -116,10 +116,10 @@ func scanTicket(s scanner) (*domain.Ticket, error) {
 
 func (r *OrderRepo) CreateTicket(ctx context.Context, t *domain.Ticket) error {
 	_, err := r.q(ctx).Exec(ctx, `
-		INSERT INTO tickets (id, venue_id, order_id, station_id, status, assigned_waiter_id,
+		INSERT INTO tickets (id, venue_id, order_id, station_id, status, serve_timing, assigned_waiter_id,
 			est_prep_minutes, queued_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		t.ID, t.VenueID, t.OrderID, t.StationID, t.Status, t.AssignedWaiterID,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		t.ID, t.VenueID, t.OrderID, t.StationID, t.Status, t.ServeTiming, t.AssignedWaiterID,
 		t.EstPrepMinutes, t.QueuedAt, t.CreatedAt, t.UpdatedAt)
 	return err
 }
@@ -180,10 +180,10 @@ func (r *OrderRepo) ListTicketsByOrder(ctx context.Context, orderID uuid.UUID) (
 
 func (r *OrderRepo) UpdateTicket(ctx context.Context, t *domain.Ticket) error {
 	ct, err := r.q(ctx).Exec(ctx, `
-		UPDATE tickets SET status=$3, assigned_waiter_id=$4, preparing_at=$5, ready_at=$6,
-			served_at=$7, cancelled_at=$8, updated_at=now()
+		UPDATE tickets SET status=$3, serve_timing=$4, assigned_waiter_id=$5, preparing_at=$6, ready_at=$7,
+			served_at=$8, cancelled_at=$9, updated_at=now()
 		WHERE venue_id=$1 AND id=$2`,
-		t.VenueID, t.ID, t.Status, t.AssignedWaiterID, t.PreparingAt, t.ReadyAt, t.ServedAt, t.CancelledAt)
+		t.VenueID, t.ID, t.Status, t.ServeTiming, t.AssignedWaiterID, t.PreparingAt, t.ReadyAt, t.ServedAt, t.CancelledAt)
 	if err != nil {
 		return err
 	}

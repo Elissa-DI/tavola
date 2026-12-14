@@ -14,6 +14,12 @@ definitions:
       available:
         type: boolean
     type: object
+  internal_handler.callWaiterRequest:
+    properties:
+      note:
+        maxLength: 280
+        type: string
+    type: object
   internal_handler.cancelOrderRequest:
     properties:
       reason:
@@ -337,6 +343,16 @@ definitions:
     required:
     - new_password
     - token
+    type: object
+  internal_handler.serveTimingRequest:
+    properties:
+      timing:
+        enum:
+        - immediate
+        - with_order
+        type: string
+    required:
+    - timing
     type: object
   internal_handler.setUserStatusRequest:
     properties:
@@ -881,6 +897,65 @@ paths:
       summary: Request an email-verification link
       tags:
       - auth
+  /calls:
+    get:
+      parameters:
+      - description: include resolved
+        in: query
+        name: all
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List waiter calls
+      tags:
+      - orders
+  /calls/{id}/acknowledge:
+    post:
+      parameters:
+      - description: call id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Acknowledge a waiter call
+      tags:
+      - orders
+  /calls/{id}/resolve:
+    post:
+      parameters:
+      - description: call id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Resolve a waiter call
+      tags:
+      - orders
   /health:
     get:
       description: Liveness probe plus readiness of optional dependencies.
@@ -894,6 +969,20 @@ paths:
       summary: Health check
       tags:
       - health
+  /me/calls:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: My waiter calls
+      tags:
+      - orders
   /me/notifications:
     get:
       produces:
@@ -1426,6 +1515,36 @@ paths:
       summary: Resolve a scanned table/room
       tags:
       - public
+  /public/venues/{slug}/tables/{code}/call-waiter:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      - description: table public code
+        in: path
+        name: code
+        required: true
+        type: string
+      - description: optional note
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.callWaiterRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Call a waiter
+      tags:
+      - public
   /roles:
     get:
       produces:
@@ -1697,6 +1816,34 @@ paths:
       security:
       - BearerAuth: []
       summary: List tickets
+      tags:
+      - orders
+  /tickets/{id}/serve-timing:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ticket id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: timing
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.serveTimingRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set ticket serve timing
       tags:
       - orders
   /tickets/{id}/status:
