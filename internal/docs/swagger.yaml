@@ -1,5 +1,33 @@
 basePath: /api/v1
 definitions:
+  github_com_Elissa-DI_tavola_internal_domain.Feature:
+    enum:
+    - menu
+    - tables
+    - orders
+    - invoices
+    - loyalty
+    - free_appetizer
+    - ai_assistant
+    - reviews
+    - staff
+    - remote_order
+    - reservations
+    - dedicated_instance
+    type: string
+    x-enum-varnames:
+    - FeatureMenu
+    - FeatureTables
+    - FeatureOrders
+    - FeatureInvoices
+    - FeatureLoyalty
+    - FeatureFreeAppetizer
+    - FeatureAIAssistant
+    - FeatureReviews
+    - FeatureStaff
+    - FeatureRemoteOrder
+    - FeatureReservations
+    - FeatureDedicated
   github_com_Elissa-DI_tavola_pkg_response.Response:
     properties:
       data: {}
@@ -26,6 +54,18 @@ definitions:
     required:
     - code
     - invoice_id
+    type: object
+  internal_handler.assignRequest:
+    properties:
+      billing_cycle:
+        enum:
+        - monthly
+        - annual
+        type: string
+      package_key:
+        type: string
+    required:
+    - package_key
     type: object
   internal_handler.autoDiscountRequest:
     properties:
@@ -358,6 +398,16 @@ definitions:
     required:
     - name
     type: object
+  internal_handler.moveFeatureRequest:
+    properties:
+      feature:
+        $ref: '#/definitions/github_com_Elissa-DI_tavola_internal_domain.Feature'
+      to_package_id:
+        type: string
+    required:
+    - feature
+    - to_package_id
+    type: object
   internal_handler.oauthLinkRequest:
     properties:
       id_token:
@@ -406,6 +456,60 @@ definitions:
     required:
     - menu_item_id
     - quantity
+    type: object
+  internal_handler.overrideRequest:
+    properties:
+      feature:
+        $ref: '#/definitions/github_com_Elissa-DI_tavola_internal_domain.Feature'
+    required:
+    - feature
+    type: object
+  internal_handler.packageFeatureRequest:
+    properties:
+      feature:
+        $ref: '#/definitions/github_com_Elissa-DI_tavola_internal_domain.Feature'
+      op:
+        enum:
+        - add
+        - remove
+        type: string
+    required:
+    - feature
+    type: object
+  internal_handler.packageRequest:
+    properties:
+      active:
+        type: boolean
+      annual_cents:
+        minimum: 0
+        type: integer
+      description:
+        maxLength: 400
+        type: string
+      features:
+        items:
+          $ref: '#/definitions/github_com_Elissa-DI_tavola_internal_domain.Feature'
+        type: array
+      is_default:
+        type: boolean
+      key:
+        maxLength: 40
+        type: string
+      monthly_cents:
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 80
+        minLength: 2
+        type: string
+      quotas:
+        additionalProperties:
+          type: integer
+        type: object
+      tier_rank:
+        type: integer
+    required:
+    - name
     type: object
   internal_handler.payRequest:
     properties:
@@ -520,6 +624,22 @@ definitions:
     - kind
     - name
     type: object
+  internal_handler.provisioningRequest:
+    properties:
+      notes:
+        maxLength: 400
+        type: string
+      status:
+        enum:
+        - none
+        - requested
+        - in_progress
+        - active
+        - failed
+        type: string
+    required:
+    - status
+    type: object
   internal_handler.redeemRequest:
     properties:
       program_id:
@@ -604,6 +724,22 @@ definitions:
     required:
     - status
     type: object
+  internal_handler.stateRequest:
+    properties:
+      grace_days:
+        maximum: 90
+        minimum: 0
+        type: integer
+      state:
+        enum:
+        - trialing
+        - active
+        - past_due
+        - canceled
+        type: string
+    required:
+    - state
+    type: object
   internal_handler.stationRequest:
     properties:
       active:
@@ -668,6 +804,15 @@ definitions:
         type: string
     required:
     - status
+    type: object
+  internal_handler.toggleRequest:
+    properties:
+      enabled:
+        type: boolean
+      feature:
+        $ref: '#/definitions/github_com_Elissa-DI_tavola_internal_domain.Feature'
+    required:
+    - feature
     type: object
   internal_handler.variantRequest:
     properties:
@@ -2304,6 +2449,192 @@ paths:
       summary: Platform admin token refresh
       tags:
       - platform
+  /platform/features:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List the feature catalog
+      tags:
+      - platform
+  /platform/packages:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List packages
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: package
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.packageRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a package
+      tags:
+      - platform
+  /platform/packages/{id}:
+    delete:
+      parameters:
+      - description: package id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a package
+      tags:
+      - platform
+    get:
+      parameters:
+      - description: package id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a package
+      tags:
+      - platform
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: package id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: package
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.packageRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a package
+      tags:
+      - platform
+  /platform/packages/{id}/features:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: package id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: feature
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.packageFeatureRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Toggle a feature on a package
+      tags:
+      - platform
+  /platform/packages/{id}/features/move:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: source package id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: move
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.moveFeatureRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Move a feature to another package
+      tags:
+      - platform
+  /platform/subscriptions:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List subscriptions
+      tags:
+      - platform
   /platform/venues:
     get:
       produces:
@@ -2340,6 +2671,73 @@ paths:
       summary: Create a venue and its owner
       tags:
       - platform
+  /platform/venues/{id}/provisioning:
+    get:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get dedicated-instance provisioning
+      tags:
+      - platform
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: status
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.provisioningRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set dedicated-instance status
+      tags:
+      - platform
+  /platform/venues/{id}/provisioning/request:
+    post:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Request a dedicated instance
+      tags:
+      - platform
   /platform/venues/{id}/status:
     patch:
       consumes:
@@ -2366,6 +2764,137 @@ paths:
       security:
       - BearerAuth: []
       summary: Set venue status
+      tags:
+      - platform
+  /platform/venues/{id}/subscription:
+    get:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a venue's subscription
+      tags:
+      - platform
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: assignment
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.assignRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Assign a package to a venue
+      tags:
+      - platform
+  /platform/venues/{id}/subscription/grant:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: feature
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.overrideRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Grant a feature to a venue
+      tags:
+      - platform
+  /platform/venues/{id}/subscription/revoke:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: feature
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.overrideRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Revoke a feature from a venue
+      tags:
+      - platform
+  /platform/venues/{id}/subscription/state:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: state
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.stateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set subscription state
       tags:
       - platform
   /public/venues/{slug}/menu:
@@ -2558,6 +3087,43 @@ paths:
       summary: Update a station
       tags:
       - stations
+  /subscription:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get my venue's subscription and entitlements
+      tags:
+      - subscription
+  /subscription/toggle:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: toggle
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.toggleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Toggle a feature for my venue
+      tags:
+      - subscription
   /tables:
     get:
       produces:

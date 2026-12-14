@@ -56,6 +56,30 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				pg.POST("/venues", h.Platform.CreateVenue)
 				pg.GET("/venues", h.Platform.ListVenues)
 				pg.PATCH("/venues/:id/status", h.Platform.SetVenueStatus)
+
+				// Subscription control plane: the feature catalog, the packages the
+				// admin assembles from it, and each venue's subscription.
+				if h.Plan != nil {
+					pg.GET("/features", h.Plan.ListFeatures)
+					pg.GET("/packages", h.Plan.ListPackages)
+					pg.POST("/packages", h.Plan.CreatePackage)
+					pg.GET("/packages/:id", h.Plan.GetPackage)
+					pg.PUT("/packages/:id", h.Plan.UpdatePackage)
+					pg.DELETE("/packages/:id", h.Plan.DeletePackage)
+					pg.POST("/packages/:id/features", h.Plan.SetFeature)
+					pg.POST("/packages/:id/features/move", h.Plan.MoveFeature)
+				}
+				if h.Subscription != nil {
+					pg.GET("/subscriptions", h.Subscription.List)
+					pg.GET("/venues/:id/subscription", h.Subscription.GetVenue)
+					pg.PUT("/venues/:id/subscription", h.Subscription.Assign)
+					pg.PATCH("/venues/:id/subscription/state", h.Subscription.SetState)
+					pg.POST("/venues/:id/subscription/grant", h.Subscription.Grant)
+					pg.POST("/venues/:id/subscription/revoke", h.Subscription.Revoke)
+					pg.GET("/venues/:id/provisioning", h.Subscription.GetProvisioning)
+					pg.POST("/venues/:id/provisioning/request", h.Subscription.RequestProvisioning)
+					pg.PATCH("/venues/:id/provisioning", h.Subscription.SetProvisioning)
+				}
 			}
 		}
 	}
@@ -119,6 +143,13 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 			gated.DELETE("/account/sessions", h.Account.RevokeOtherSessions)
 			gated.DELETE("/account/sessions/:id", h.Account.RevokeSession)
 			gated.DELETE("/account", h.Account.DeleteAccount)
+
+			// Owner-facing subscription: view the plan + entitlements, and toggle
+			// features the plan entitles the venue to.
+			if h.Subscription != nil {
+				gated.GET("/subscription", middleware.RequirePermission(domain.PermVenueView), h.Subscription.MySubscription)
+				gated.POST("/subscription/toggle", middleware.RequirePermission(domain.PermVenueManageModules), h.Subscription.ToggleFeature)
+			}
 
 			gated.GET("/roles", middleware.RequirePermission(domain.PermRolesView), h.Role.List)
 			gated.POST("/roles", middleware.RequirePermission(domain.PermRolesManage), h.Role.Create)
@@ -186,36 +217,41 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/invoices/:id/refund", middleware.RequirePermission(domain.PermInvoicesRefund), h.Invoices.Refund)
 			}
 			// Loyalty & guest lifecycle: programs, promotions, guests, redemptions.
+			// The whole surface is gated on the venue's plan including the loyalty
+			// feature (402 if not) before the per-route permission check runs.
 			if h.Loyalty != nil {
 				view := middleware.RequirePermission(domain.PermLoyaltyView)
 				cfg := middleware.RequirePermission(domain.PermLoyaltyConfigure)
 				billing := middleware.RequirePermission(domain.PermInvoicesManage)
 
-				gated.GET("/loyalty/settings", view, h.Loyalty.GetSettings)
-				gated.PUT("/loyalty/settings", cfg, h.Loyalty.SaveSettings)
+				loy := gated.Group("/loyalty")
+				loy.Use(middleware.RequireFeature(deps.Entitlements, domain.FeatureLoyalty))
 
-				gated.GET("/loyalty/programs", view, h.Loyalty.ListPrograms)
-				gated.POST("/loyalty/programs", cfg, h.Loyalty.CreateProgram)
-				gated.GET("/loyalty/programs/:id", view, h.Loyalty.GetProgram)
-				gated.PUT("/loyalty/programs/:id", cfg, h.Loyalty.UpdateProgram)
-				gated.PATCH("/loyalty/programs/:id/active", cfg, h.Loyalty.SetProgramActive)
-				gated.DELETE("/loyalty/programs/:id", cfg, h.Loyalty.DeleteProgram)
+				loy.GET("/settings", view, h.Loyalty.GetSettings)
+				loy.PUT("/settings", cfg, h.Loyalty.SaveSettings)
 
-				gated.GET("/loyalty/promotions", view, h.Loyalty.ListPromotions)
-				gated.POST("/loyalty/promotions", cfg, h.Loyalty.CreatePromotion)
-				gated.PUT("/loyalty/promotions/:id", cfg, h.Loyalty.UpdatePromotion)
-				gated.DELETE("/loyalty/promotions/:id", cfg, h.Loyalty.DeletePromotion)
+				loy.GET("/programs", view, h.Loyalty.ListPrograms)
+				loy.POST("/programs", cfg, h.Loyalty.CreateProgram)
+				loy.GET("/programs/:id", view, h.Loyalty.GetProgram)
+				loy.PUT("/programs/:id", cfg, h.Loyalty.UpdateProgram)
+				loy.PATCH("/programs/:id/active", cfg, h.Loyalty.SetProgramActive)
+				loy.DELETE("/programs/:id", cfg, h.Loyalty.DeleteProgram)
+
+				loy.GET("/promotions", view, h.Loyalty.ListPromotions)
+				loy.POST("/promotions", cfg, h.Loyalty.CreatePromotion)
+				loy.PUT("/promotions/:id", cfg, h.Loyalty.UpdatePromotion)
+				loy.DELETE("/promotions/:id", cfg, h.Loyalty.DeletePromotion)
 				// Applying a discount to a bill is a billing action.
-				gated.POST("/loyalty/promotions/apply", billing, h.Loyalty.ApplyPromotion)
-				gated.POST("/loyalty/invoices/:id/auto-discount", billing, h.Loyalty.AutoDiscount)
+				loy.POST("/promotions/apply", billing, h.Loyalty.ApplyPromotion)
+				loy.POST("/invoices/:id/auto-discount", billing, h.Loyalty.AutoDiscount)
 
-				gated.GET("/loyalty/guests", view, h.Loyalty.ListGuests)
-				gated.POST("/loyalty/guests", cfg, h.Loyalty.CreateGuest)
-				gated.GET("/loyalty/guests/:id", view, h.Loyalty.GetGuest)
-				gated.PUT("/loyalty/guests/:id", cfg, h.Loyalty.UpdateGuest)
-				gated.DELETE("/loyalty/guests/:id", cfg, h.Loyalty.DeleteGuest)
-				gated.GET("/loyalty/guests/:id/rewards", view, h.Loyalty.GuestRewards)
-				gated.POST("/loyalty/guests/:id/redeem", cfg, h.Loyalty.Redeem)
+				loy.GET("/guests", view, h.Loyalty.ListGuests)
+				loy.POST("/guests", cfg, h.Loyalty.CreateGuest)
+				loy.GET("/guests/:id", view, h.Loyalty.GetGuest)
+				loy.PUT("/guests/:id", cfg, h.Loyalty.UpdateGuest)
+				loy.DELETE("/guests/:id", cfg, h.Loyalty.DeleteGuest)
+				loy.GET("/guests/:id/rewards", view, h.Loyalty.GuestRewards)
+				loy.POST("/guests/:id/redeem", cfg, h.Loyalty.Redeem)
 			}
 		}
 	}

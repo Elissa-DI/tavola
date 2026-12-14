@@ -36,6 +36,10 @@ var (
 	ErrTenantMismatch = errors.New("resource belongs to another tenant")
 	ErrSubscription   = errors.New("subscription required or expired")
 	ErrModuleDisabled = errors.New("feature module is not enabled")
+	// ErrUpgradeRequired signals the venue's current plan does not include the
+	// requested feature (as opposed to the owner having switched it off). The
+	// frontend uses it to show an upsell. Maps to 402.
+	ErrUpgradeRequired = errors.New("feature not included in the current plan")
 
 	// Payments
 	// ErrPaymentFailed signals a payment provider declined or could not process

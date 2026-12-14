@@ -116,10 +116,16 @@ func main() {
 		invoiceRepo := postgres.NewInvoiceRepo(store)
 		guestRepo := postgres.NewGuestRepo(store)
 		loyaltyRepo := postgres.NewLoyaltyRepo(store)
+		packageRepo := postgres.NewPackageRepo(store)
+		subscriptionRepo := postgres.NewSubscriptionRepo(store)
+		provisioningRepo := postgres.NewProvisioningRepo(store)
 
-		// Seed the permission catalog (idempotent).
+		// Seed the permission catalog and the default packages (both idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
 			log.Fatal().Err(err).Msg("permission seed failed")
+		}
+		if err := seed.Packages(ctx, packageRepo); err != nil {
+			log.Fatal().Err(err).Msg("package seed failed")
 		}
 
 		// Delivery: email + SMS senders → reusable notification dispatcher.
@@ -222,6 +228,14 @@ func main() {
 			dispatcher, mailBuilder, store)
 		invoiceSvc.SetPaidObserver(loyaltySvc)
 
+		// Subscriptions & control plane: the entitlement resolver is the single
+		// authoritative gate; PlanService manages the package catalog and
+		// SubscriptionService attaches venues, overrides features and tracks
+		// dedicated provisioning. Mutations invalidate the resolver's cache.
+		entitlementResolver := service.NewEntitlementResolver(packageRepo, subscriptionRepo)
+		planSvc := service.NewPlanService(packageRepo, subscriptionRepo, entitlementResolver, store)
+		subscriptionSvc := service.NewSubscriptionService(subscriptionRepo, packageRepo, venueRepo, provisioningRepo, entitlementResolver)
+
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).
 		if err := platformAuthSvc.Bootstrap(ctx); err != nil {
@@ -249,11 +263,14 @@ func main() {
 		h.Orders = handler.NewOrderHandler(orderSvc)
 		h.Invoices = handler.NewInvoiceHandler(invoiceSvc)
 		h.Loyalty = handler.NewLoyaltyHandler(loyaltySvc)
+		h.Plan = handler.NewPlanHandler(planSvc)
+		h.Subscription = handler.NewSubscriptionHandler(subscriptionSvc)
 
 		// Middleware deps that require the DB.
 		deps.Audit = auditSvc
 		deps.Sessions = sessionRepo
 		deps.PlatformSessions = platformSessionRepo
+		deps.Entitlements = entitlementResolver
 
 		// Recurring jobs (stop on shutdown via ctx).
 		scheduler.Start(ctx, scheduler.Job{

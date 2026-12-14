@@ -22,4 +22,6 @@ type Handlers struct {
 	Orders        *OrderHandler
 	Invoices      *InvoiceHandler
 	Loyalty       *LoyaltyHandler
+	Plan          *PlanHandler
+	Subscription  *SubscriptionHandler
 }

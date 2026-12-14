@@ -351,6 +351,42 @@ type LoyaltyRepository interface {
 	SaveSettings(ctx context.Context, venueID uuid.UUID, cfg domain.LifecycleConfig) error
 }
 
+// PackageRepository persists subscription packages and their feature membership.
+// Reads populate the package's Features from the package_features join.
+type PackageRepository interface {
+	Create(ctx context.Context, p *domain.Package) error
+	GetByID(ctx context.Context, id uuid.UUID) (*domain.Package, error)
+	GetByKey(ctx context.Context, key string) (*domain.Package, error)
+	List(ctx context.Context) ([]domain.Package, error)
+	Update(ctx context.Context, p *domain.Package) error
+	SoftDelete(ctx context.Context, id uuid.UUID) error
+
+	// AddFeature adds one optional feature to a package (idempotent).
+	AddFeature(ctx context.Context, packageID uuid.UUID, feature domain.Feature) error
+	// RemoveFeature removes one optional feature from a package (idempotent).
+	RemoveFeature(ctx context.Context, packageID uuid.UUID, feature domain.Feature) error
+	// ListFeatures returns the optional features of a package.
+	ListFeatures(ctx context.Context, packageID uuid.UUID) ([]domain.Feature, error)
+}
+
+// SubscriptionRepository persists one subscription per venue plus its per-venue
+// grant/revoke override layer.
+type SubscriptionRepository interface {
+	Create(ctx context.Context, s *domain.Subscription) error
+	GetByVenue(ctx context.Context, venueID uuid.UUID) (*domain.Subscription, error)
+	List(ctx context.Context) ([]domain.Subscription, error)
+	Update(ctx context.Context, s *domain.Subscription) error
+	CountByPackage(ctx context.Context, packageID uuid.UUID) (int, error)
+}
+
+// ProvisioningRepository persists the control-plane state of a venue's dedicated
+// (isolated) deployment.
+type ProvisioningRepository interface {
+	Get(ctx context.Context, venueID uuid.UUID) (*domain.Provisioning, error)
+	Upsert(ctx context.Context, p *domain.Provisioning) error
+	List(ctx context.Context) ([]domain.Provisioning, error)
+}
+
 // WaiterCallRepository persists guest "call a waiter" requests raised from a
 // table's QR, and the distribution engine's assignment of them.
 type WaiterCallRepository interface {

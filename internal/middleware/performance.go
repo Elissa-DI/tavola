@@ -14,6 +14,7 @@ type Deps struct {
 	Audit            AuditRecorder
 	Sessions         SessionStore
 	PlatformSessions PlatformSessionStore
+	Entitlements     FeatureResolver
 }
 
 // Preset applies a tuned global middleware stack and returns a SessionManager

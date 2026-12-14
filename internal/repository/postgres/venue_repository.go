@@ -52,9 +52,9 @@ func (r *VenueRepo) Update(ctx context.Context, v *domain.Venue) error {
 		return err
 	}
 	ct, err := r.q(ctx).Exec(ctx, `
-		UPDATE venues SET name=$2, venue_type=$3, status=$4, modules=$5, updated_at=now()
+		UPDATE venues SET name=$2, venue_type=$3, status=$4, modules=$5, deployment=$6, updated_at=now()
 		WHERE id=$1 AND deleted_at IS NULL`,
-		v.ID, v.Name, v.Type, v.Status, modules)
+		v.ID, v.Name, v.Type, v.Status, modules, v.Deployment)
 	if err != nil {
 		return err
 	}

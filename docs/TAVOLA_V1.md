@@ -235,7 +235,23 @@ handler (gin) → service → repository (interface) → postgres (impl) → DB
   separate self-hosted Python FastAPI service (free local open-weights LLM + RAG on
   pgvector + own-trained predictive models), called fail-soft from the Go API and gated
   by the `ai_assistant` module. Full build guide in [AI_ASSISTANT_GUIDE.md](AI_ASSISTANT_GUIDE.md).
-- **Phase 9 — Subscriptions & control plane:** plans, billing, dedicated-instance provisioning.
+- **Phase 9 — Subscriptions & control plane (done):** a feature catalog plus
+  admin-assembled **packages** (Starter / Pro / Ultimate, seeded but fully
+  editable) where each optional feature is one row a platform admin toggles into
+  a package or moves between packages; one subscription per venue with states
+  (`trialing → active → past_due → canceled`), billing cycle, and a per-venue
+  grant/revoke override layer; a single authoritative, fail-closed entitlement
+  resolver the `RequireFeature` middleware gates on (402 upgrade-required /
+  403 owner-off); manual billing behind the Phase 6-style provider seam; an
+  owner surface to view the plan and toggle entitled features; and
+  dedicated-instance provisioning **state tracking** (infra automation deferred).
+  Contract in [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md). Infra automation, count-quota
+  enforcement and the grace read/write split are logged in
+  [PERFECTIONISM_LEVEL_1.md](PERFECTIONISM_LEVEL_1.md).
+- **Phase 8 — AI (deferred, user-built):** skipped for now and returned to later;
+  the FastAPI service is the user's own build per [AI_ASSISTANT_GUIDE.md](AI_ASSISTANT_GUIDE.md).
+  The `ai_assistant` feature already exists in the catalog (Ultimate) so the Go
+  side gates it the moment the service lands.
 - **Phase 10 — Reporting & polish.**
 
 > Venue onboarding is **admin-created**: a platform admin creates the venue with a few

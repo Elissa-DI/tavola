@@ -206,3 +206,64 @@ Occasions resolve correctly per country for the current year (including at least
 one movable/lunar case verified), dates respect the venue's timezone, the owner
 can curate (enable/disable/add) rather than being shown a fixed global list, and
 no occasion is shown for a locale it does not belong to.
+
+---
+
+# Subscriptions & control plane — the deferred refinements
+
+> **Status: DESIGN / DEFERRED.** Phase 9 ships the packages, per-venue
+> subscriptions, the authoritative entitlement resolver, hard feature gating
+> (402 upgrade-required / 403 owner-off), manual billing, and dedicated-instance
+> *state tracking*. The three items below are deliberately left for later; the
+> shipped version is safe without them, but none may be called "done" until met.
+
+## 1. Dedicated-instance infra automation
+
+Phase 9 records the provisioning lifecycle (`none → requested → in_progress →
+active → failed`) and flips the venue to `deployment = dedicated` when marked
+active — but a human drives those transitions. The real thing must **actually
+provision** the isolated deployment: stand up a dedicated database (and
+optionally Redis/host) from the control plane, run migrations against it, move or
+seed the tenant's data, cut traffic over, and verify health — all idempotent and
+resumable, with rollback on failure. Until that exists, `active` means "an
+operator did it by hand," not "the platform did it." Tie each provisioned
+resource's teardown to venue closure, and never leave an orphaned dedicated DB.
+
+## 2. Quota enforcement (counts), not just storage
+
+Packages carry quotas (`stations`, `staff`, `ai_messages_month`, …) and the
+resolver exposes them, but Phase 9 does **not** block an action for exceeding a
+count — it only stores and surfaces the limit. Proper enforcement must check the
+live count against the entitled quota at the point of creation (e.g. refuse a new
+station past the package limit with a clear upgrade path), handle the metered
+quotas (AI messages/month) with a real usage counter and reset window, and treat
+an absent/`-1` quota as unlimited. Do this in one shared helper so every quota is
+checked the same way and fails closed. Downgrades need a policy: what happens to
+the 6th station when a venue drops to a 2-station plan (grandfather, disable, or
+block the downgrade) — decide and enforce it.
+
+## 3. Grace-window read/write split + distributed cache invalidation
+
+Two correctness refinements for the enforcement path:
+
+- **Read vs write during `past_due`.** The design (§4) says a `past_due`/
+  `canceled` venue keeps **read** access during the grace window while non-core
+  **writes** are blocked. Phase 9 implements the simpler, safe version: optional
+  features apply in full during the grace window, then collapse to core only.
+  The finer read-allowed/write-blocked distinction per optional module is the
+  deferred refinement.
+- **Cross-process cache invalidation.** The entitlement resolver caches per venue
+  in-process and invalidates via a generation counter on every mutation — correct
+  for a single instance. Running multiple API instances needs a shared signal
+  (Redis pub/sub or a short TTL plus a versioned key) so a package or subscription
+  change invalidates every instance's cache, not just the one that served the
+  write. Until then, a change can take up to the 60s TTL to appear on other
+  instances.
+
+## Minimal acceptance before calling each "done"
+
+Provisioning: a dedicated instance is created, migrated, health-checked and torn
+down entirely by the control plane, idempotently. Quotas: every metered and
+counted limit is enforced at the action, fails closed, and has a defined
+downgrade policy. Enforcement path: grace-window reads/writes behave per §4 and
+entitlement changes propagate across all instances within seconds.
