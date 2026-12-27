@@ -279,50 +279,11 @@ make build
 
 ## Environment Variables
 
-Key settings (see `.env.example` for the full list with comments):
+All settings are in [`.env.example`](.env.example), with comments. Copy that file to `.env` and
+change the values to match your setup:
 
-```env
-# App & Server
-APP_ENV=development            # development | staging | production
-SERVER_PORT=8080
-APP_BASE_URL=http://localhost:8080
-
-# Database
-DB_ENABLED=true
-DB_HOST=localhost
-DB_PORT=5432
-DB_USER=postgres
-DB_PASSWORD=yourpassword
-DB_NAME=tavola
-DB_SSLMODE=disable
-
-# Redis (rate limiting / abuse counters)
-REDIS_ENABLED=true
-REDIS_HOST=localhost
-REDIS_PORT=6379
-
-# JWT
-JWT_SECRET=change-this-in-production
-JWT_ACCESS_TTL=15m
-JWT_REFRESH_TTL=168h
-
-# Platform bootstrap admin
-PLATFORM_ADMIN_EMAIL=admin@example.com
-PLATFORM_ADMIN_PASSWORD=
-PLATFORM_ADMIN_NAME=Platform Admin
-
-# Auth hardening
-AUTH_MAX_FAILED_LOGINS=5
-AUTH_LOCK_DURATION=15m
-AUTH_CAPTCHA_AFTER=2
-
-# Email + branding
-EMAIL_USE_SMTP=false
-EMAIL_FROM=no-reply@example.com
-BRAND_NAME=Tavola
-SUPPORT_EMAIL=support@example.com
-BRAND_LOCATION=Kigali, Rwanda
-BRAND_WEBSITE=https://example.com
+```bash
+cp .env.example .env
 ```
 
 ---
@@ -424,13 +385,18 @@ Phases are tracked in detail in [`docs/TAVOLA_V1.md`](docs/TAVOLA_V1.md).
 - **Phase 1 — Tenancy & identity** ✅ Venues, users, RBAC, auth, notifications, audit.
 - **Phase 2 — Auth hardening, account lifecycle & platform provisioning** ✅ Lockout, captcha,
   reuse detection, invites, sessions, Swagger.
-- **Phase 3 — MFA & third-party sign-in** TOTP + OTP + recovery codes; Google & Apple.
-- **Phase 4 — Menu & tables** Structured menu, QR, tables, service stations.
-- **Phase 5 — Orders engine** Station fan-out, prep tracking, waiter dispatch; dine-in + takeaway.
-- **Phase 6 — Invoices & payments** Bills, splits, tips, idempotent payments; remote prepay + ETA.
-- **Phase 7 — Loyalty & guest lifecycle** Treats, appetizer codes, birthdays, reminders, rewards.
-- **Phase 8 — AI** Menu chat assistant, suggestions, the bot.
-- **Phase 9 — Subscriptions & control plane** Plans, billing, dedicated-instance provisioning.
+- **Phase 3 — MFA & third-party sign-in** ✅ Authenticator app + recovery codes; Google & Apple.
+  Codes by email or SMS come later.
+- **Phase 4 — Menu & tables** ✅ Structured menu, QR, tables, service stations.
+- **Phase 5 — Orders engine** ✅ Station fan-out, prep tracking, waiter dispatch, call-a-waiter;
+  dine-in + takeaway.
+- **Phase 6 — Invoices & payments** ✅ Bills, splits, tips, refunds, idempotent payments, PDF
+  receipts. Remote prepayment by guests comes later.
+- **Phase 7 — Loyalty & guest lifecycle** ✅ Points, stamps, tiers, birthdays, promotions, rewards.
+- **Phase 8 — AI** Menu chat assistant, suggestions, the bot. In progress in
+  [tavola-ai](https://github.com/Elissa-DI/tavola-ai).
+- **Phase 9 — Subscriptions & control plane** ✅ Packages, per-venue subscriptions, feature access,
+  manual billing. Automated dedicated-instance setup comes later.
 - **Phase 10 — Reporting & polish.**
 
 ---
@@ -450,11 +416,3 @@ conventions above and ensure all tests pass before submitting a pull request.
 ## License
 
 This project is proprietary software. All rights reserved.
-
----
-
-<div align="center">
-
-Built with ❤️ for Rwanda 🇷🇼
-
-</div>
