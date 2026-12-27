@@ -181,7 +181,7 @@ type AuthConfig struct {
 	TempPasswordGrace            time.Duration // age after which an unchanged temp password triggers reminders
 	TempPasswordReminderInterval time.Duration // minimum spacing between consecutive set-password nudges
 	TempPasswordMaxReminders     int           // stop nudging an account after this many set-password reminders
-	AppBaseURL                   string        // base URL used to build links in emails (e.g. reset links)
+	AppBaseURL                   string        // web app origin, used to build links in emails (e.g. reset links)
 }
 
 // PlatformConfig holds the bootstrap platform super-admin. On first boot, if no
@@ -283,7 +283,7 @@ func Load() (*Config, error) {
 			TempPasswordGrace:            getEnvDuration("AUTH_TEMP_PASSWORD_GRACE", 3*24*time.Hour),
 			TempPasswordReminderInterval: getEnvDuration("AUTH_TEMP_PASSWORD_REMINDER_INTERVAL", 3*24*time.Hour),
 			TempPasswordMaxReminders:     getEnvInt("AUTH_TEMP_PASSWORD_MAX_REMINDERS", 3),
-			AppBaseURL:                   getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AppBaseURL:                   getEnv("APP_BASE_URL", "http://localhost:5173"),
 		},
 		Platform: PlatformConfig{
 			BootstrapEmail:    getEnv("PLATFORM_ADMIN_EMAIL", ""),

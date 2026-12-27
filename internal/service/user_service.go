@@ -17,22 +17,24 @@ import (
 // UserService manages staff accounts within a venue: an owner or manager creates
 // staff, who then set their own password via an emailed link, and assigns roles.
 type UserService struct {
-	users   repository.UserRepository
-	roles   repository.RoleRepository
-	venues  repository.VenueRepository
-	tx      repository.Tx
-	inviter *Inviter
+	users    repository.UserRepository
+	sessions repository.SessionRepository
+	roles    repository.RoleRepository
+	venues   repository.VenueRepository
+	tx       repository.Tx
+	inviter  *Inviter
 }
 
 // NewUserService constructs a UserService.
 func NewUserService(
 	users repository.UserRepository,
+	sessions repository.SessionRepository,
 	roles repository.RoleRepository,
 	venues repository.VenueRepository,
 	tx repository.Tx,
 	inviter *Inviter,
 ) *UserService {
-	return &UserService{users: users, roles: roles, venues: venues, tx: tx, inviter: inviter}
+	return &UserService{users: users, sessions: sessions, roles: roles, venues: venues, tx: tx, inviter: inviter}
 }
 
 // CreateStaffInput describes a new staff member.
@@ -116,17 +118,27 @@ func (s *UserService) List(ctx context.Context, venueID uuid.UUID) ([]domain.Use
 	return s.users.ListByVenue(ctx, venueID)
 }
 
-// SetStatus enables or disables a staff account.
+// SetStatus enables or disables a staff account. Disabling signs the person out
+// everywhere, so access ends now and not when their token expires.
 func (s *UserService) SetStatus(ctx context.Context, venueID, userID uuid.UUID, status domain.UserStatus) error {
 	user, err := s.users.GetByID(ctx, venueID, userID)
 	if err != nil {
 		return err
 	}
 	user.Status = status
-	return s.users.Update(ctx, user)
+	if err := s.users.Update(ctx, user); err != nil {
+		return err
+	}
+	if blocked(user) {
+		return s.sessions.RevokeAllForUser(ctx, userID)
+	}
+	return nil
 }
 
-// Remove soft-deletes a staff account.
+// Remove soft-deletes a staff account and signs the person out everywhere.
 func (s *UserService) Remove(ctx context.Context, venueID, userID uuid.UUID) error {
-	return s.users.SoftDelete(ctx, venueID, userID)
+	if err := s.users.SoftDelete(ctx, venueID, userID); err != nil {
+		return err
+	}
+	return s.sessions.RevokeAllForUser(ctx, userID)
 }

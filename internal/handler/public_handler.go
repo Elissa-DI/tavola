@@ -5,6 +5,7 @@ import (
 
 	"github.com/Elissa-DI/tavola/internal/service"
 	"github.com/Elissa-DI/tavola/pkg/response"
+	"github.com/Elissa-DI/tavola/pkg/validator"
 )
 
 // PublicHandler exposes the anonymous guest surface: the live menu and table
@@ -69,6 +70,10 @@ type callWaiterRequest struct {
 func (h *PublicHandler) CallWaiter(c *gin.Context) {
 	var req callWaiterRequest
 	_ = c.ShouldBindJSON(&req) // body optional
+	if errs := validator.Validate(&req); errs != nil {
+		response.UnprocessableEntity(c, "validation failed", errs)
+		return
+	}
 	res, err := h.public.CallWaiter(c.Request.Context(), c.Param("slug"), c.Param("code"), req.Note)
 	if err != nil {
 		respondError(c, err)

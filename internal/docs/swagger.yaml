@@ -2071,6 +2071,19 @@ paths:
       tags:
       - orders
   /me/waiter-availability:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: My waiter availability
+      tags:
+      - orders
     put:
       consumes:
       - application/json
@@ -3418,6 +3431,28 @@ paths:
       summary: Set staff status
       tags:
       - users
+  /ws:
+    get:
+      parameters:
+      - description: access token
+        in: query
+        name: token
+        required: true
+        type: string
+      responses:
+        "101":
+          description: Switching Protocols
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Real-time notification stream (WebSocket)
+      tags:
+      - notifications
 securityDefinitions:
   BearerAuth:
     in: header

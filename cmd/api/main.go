@@ -28,6 +28,7 @@ import (
 	"github.com/Elissa-DI/tavola/internal/middleware"
 	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/payment"
+	"github.com/Elissa-DI/tavola/internal/realtime"
 	"github.com/Elissa-DI/tavola/internal/receipt"
 	"github.com/Elissa-DI/tavola/internal/repository/postgres"
 	"github.com/Elissa-DI/tavola/internal/scheduler"
@@ -135,6 +136,12 @@ func main() {
 		}
 		dispatcher := notification.NewDispatcher(emailSender, sms.NewLogSender(), notifRepo)
 
+		// Real-time hub: pushes new in-app notifications to connected users over
+		// WebSocket. Wiring it into the dispatcher is fail-soft — notification
+		// creation still succeeds when no client is connected.
+		hub := realtime.NewHub()
+		dispatcher.SetBroadcaster(hub)
+
 		// Reusable branded email layout (header/footer from config props).
 		mailBuilder := email.NewBuilder(email.Brand{
 			Name:         cfg.Email.BrandName,
@@ -186,7 +193,7 @@ func main() {
 			log.Warn().Msg("no OAuth provider configured — Google/Apple sign-in is disabled")
 		}
 		venueSvc := service.NewVenueService(venueRepo, userRepo, roleRepo, store, inviter)
-		userSvc := service.NewUserService(userRepo, roleRepo, venueRepo, store, inviter)
+		userSvc := service.NewUserService(userRepo, sessionRepo, roleRepo, venueRepo, store, inviter)
 		accountSvc := service.NewAccountService(userRepo, sessionRepo)
 		roleSvc := service.NewRoleService(roleRepo)
 		notifSvc := service.NewNotificationService(notifRepo, dispatcher)
@@ -265,6 +272,7 @@ func main() {
 		h.Loyalty = handler.NewLoyaltyHandler(loyaltySvc)
 		h.Plan = handler.NewPlanHandler(planSvc)
 		h.Subscription = handler.NewSubscriptionHandler(subscriptionSvc)
+		h.WS = handler.NewWSHandler(hub, jwtMgr, sessionRepo, cfg.CORS.AllowedOrigins, cfg.App.IsProduction())
 
 		// Middleware deps that require the DB.
 		deps.Audit = auditSvc

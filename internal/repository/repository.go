@@ -62,6 +62,9 @@ type UserRepository interface {
 	SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool) error
 	// SetEmailVerified marks the account's email as verified.
 	SetEmailVerified(ctx context.Context, id uuid.UUID) error
+	// ActivateInvited turns an invited account active. Any other status is left
+	// alone, so it can never undo a suspension.
+	ActivateInvited(ctx context.Context, id uuid.UUID) error
 }
 
 // MFARecoveryRepository persists one-time MFA recovery codes (hashed).

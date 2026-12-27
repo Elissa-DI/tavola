@@ -49,6 +49,10 @@ type InAppNotification struct {
 	UserID         uuid.UUID  `json:"user_id"`
 	Title          string     `json:"title"`
 	Body           string     `json:"body"`
-	ReadAt         *time.Time `json:"read_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
+	// WebLink is an in-app path for the staff web app (e.g. "/orders/<id>").
+	WebLink *string `json:"web_link,omitempty"`
+	// MobileLink is a deep link (scheme tavola://) for the future client mobile app.
+	MobileLink *string    `json:"mobile_link,omitempty"`
+	ReadAt     *time.Time `json:"read_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }

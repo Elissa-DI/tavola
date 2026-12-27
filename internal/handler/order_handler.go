@@ -362,6 +362,24 @@ func (h *OrderHandler) SetWaiterAvailability(c *gin.Context) {
 	response.OK(c, gin.H{"available": req.Available})
 }
 
+// GetWaiterAvailability reports whether the signed-in user is on shift.
+// @Summary  My waiter availability
+// @Tags     orders
+// @Produce  json
+// @Security BearerAuth
+// @Success  200 {object} response.Response
+// @Router   /me/waiter-availability [get]
+func (h *OrderHandler) GetWaiterAvailability(c *gin.Context) {
+	vid, _ := venueID(c)
+	uid, _ := actorUserID(c)
+	available, err := h.orders.WaiterAvailability(c.Request.Context(), vid, uid)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"available": available})
+}
+
 // MyTickets lists tickets assigned to the signed-in waiter awaiting delivery.
 // @Summary  My assigned tickets
 // @Tags     orders

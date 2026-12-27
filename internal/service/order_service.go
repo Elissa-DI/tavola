@@ -580,6 +580,12 @@ func (s *OrderService) SetWaiterAvailability(ctx context.Context, venueID, userI
 	return s.waiters.SetAvailability(ctx, venueID, userID, available)
 }
 
+// WaiterAvailability reports whether a staff member is on shift for dispatch.
+// Someone who has never toggled it is off shift.
+func (s *OrderService) WaiterAvailability(ctx context.Context, venueID, userID uuid.UUID) (bool, error) {
+	return s.waiters.GetAvailability(ctx, venueID, userID)
+}
+
 // --- call a waiter ---
 
 // ListCalls returns the venue's waiter calls (active-only unless all is true).
@@ -620,6 +626,9 @@ func (s *OrderService) notifyWaiter(ctx context.Context, venueID, waiterID uuid.
 	vid := venueID
 	uid := waiterID
 	body := "An order is ready for delivery."
+	// Link the staff web app straight to the order. Recipient is a waiter
+	// (staff), so no mobile deep link — the mobile app is client-facing.
+	webLink := "/orders/" + tk.OrderID.String()
 	if err := s.notifier.Notify(ctx, notification.Request{
 		VenueID:  &vid,
 		UserID:   &uid,
@@ -627,6 +636,7 @@ func (s *OrderService) notifyWaiter(ctx context.Context, venueID, waiterID uuid.
 		Subject:  "Order ready for delivery",
 		Body:     body,
 		Template: "ticket_ready",
+		WebLink:  &webLink,
 		Metadata: map[string]any{"ticket_id": tk.ID.String(), "order_id": tk.OrderID.String()},
 	}); err != nil {
 		log.Warn().Err(err).Str("waiter", waiterID.String()).Msg("waiter dispatch notification failed")

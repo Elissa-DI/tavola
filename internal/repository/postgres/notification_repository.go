@@ -42,9 +42,9 @@ func (r *NotificationRepo) MarkFailed(ctx context.Context, id uuid.UUID, errMsg 
 
 func (r *NotificationRepo) InsertInApp(ctx context.Context, n *domain.InAppNotification) error {
 	_, err := r.q(ctx).Exec(ctx, `
-		INSERT INTO in_app_notifications (id, notification_id, venue_id, user_id, title, body, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		n.ID, n.NotificationID, n.VenueID, n.UserID, n.Title, n.Body, n.CreatedAt)
+		INSERT INTO in_app_notifications (id, notification_id, venue_id, user_id, title, body, web_link, mobile_link, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		n.ID, n.NotificationID, n.VenueID, n.UserID, n.Title, n.Body, n.WebLink, n.MobileLink, n.CreatedAt)
 	return err
 }
 
@@ -53,7 +53,7 @@ func (r *NotificationRepo) ListInApp(ctx context.Context, venueID, userID uuid.U
 		limit = 50
 	}
 	rows, err := r.q(ctx).Query(ctx, `
-		SELECT id, notification_id, venue_id, user_id, title, body, read_at, created_at
+		SELECT id, notification_id, venue_id, user_id, title, body, web_link, mobile_link, read_at, created_at
 		FROM in_app_notifications
 		WHERE venue_id=$1 AND user_id=$2
 		ORDER BY created_at DESC LIMIT $3`, venueID, userID, limit)
@@ -65,7 +65,7 @@ func (r *NotificationRepo) ListInApp(ctx context.Context, venueID, userID uuid.U
 	for rows.Next() {
 		var n domain.InAppNotification
 		if err := rows.Scan(&n.ID, &n.NotificationID, &n.VenueID, &n.UserID,
-			&n.Title, &n.Body, &n.ReadAt, &n.CreatedAt); err != nil {
+			&n.Title, &n.Body, &n.WebLink, &n.MobileLink, &n.ReadAt, &n.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

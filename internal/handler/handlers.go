@@ -24,4 +24,5 @@ type Handlers struct {
 	Loyalty       *LoyaltyHandler
 	Plan          *PlanHandler
 	Subscription  *SubscriptionHandler
+	WS            *WSHandler
 }

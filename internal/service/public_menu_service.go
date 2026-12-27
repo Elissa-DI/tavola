@@ -128,7 +128,7 @@ func (s *PublicMenuService) CallWaiter(ctx context.Context, slug, code, note str
 
 	res := &CallWaiterResult{CallID: call.ID}
 	if call.WaiterID != nil {
-		s.notifyWaiterCall(ctx, venue.ID, *call.WaiterID, t.Label)
+		s.notifyWaiterCall(ctx, venue.ID, *call.WaiterID, t.Label, call.Note)
 		res.WaiterNotified = true
 		res.Message = "A waiter has been notified and will be with you shortly."
 	} else {
@@ -137,19 +137,27 @@ func (s *PublicMenuService) CallWaiter(ctx context.Context, slug, code, note str
 	return res, nil
 }
 
-func (s *PublicMenuService) notifyWaiterCall(ctx context.Context, venueID, waiterID uuid.UUID, tableLabel string) {
+func (s *PublicMenuService) notifyWaiterCall(ctx context.Context, venueID, waiterID uuid.UUID, tableLabel, note string) {
 	if s.notifier == nil {
 		return
 	}
 	vid := venueID
 	uid := waiterID
+	// Route the waiter to the call-management screen in the staff web app.
+	// Recipient is staff, so no client mobile deep link.
+	webLink := "/calls"
+	body := "Table " + tableLabel + " is asking for a waiter."
+	if note != "" {
+		body = "Table " + tableLabel + ": " + note
+	}
 	if err := s.notifier.Notify(ctx, notification.Request{
 		VenueID:  &vid,
 		UserID:   &uid,
 		Channels: []domain.NotificationChannel{domain.ChannelInApp},
 		Subject:  "A guest is requesting a waiter",
-		Body:     "Table " + tableLabel + " is asking for a waiter.",
+		Body:     body,
 		Template: "waiter_call",
+		WebLink:  &webLink,
 		Metadata: map[string]any{"table_label": tableLabel},
 	}); err != nil {
 		log.Warn().Err(err).Str("waiter", waiterID.String()).Msg("waiter-call notification failed")

@@ -5,6 +5,7 @@ package notification
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +33,13 @@ type Request struct {
 	Template string // optional template name, for the audit log
 	Metadata map[string]any
 
+	// WebLink and MobileLink ride along with the in-app channel so a click on
+	// the notification can route to the right screen. WebLink is a path in the
+	// staff web app (e.g. "/orders/<id>"); MobileLink is a deep link for the
+	// future client mobile app (e.g. "tavola://orders/<id>"). Both optional.
+	WebLink    *string
+	MobileLink *string
+
 	// Attachments ride along with the email channel (e.g. a PDF receipt).
 	Attachments []email.Attachment
 }
@@ -41,6 +49,19 @@ type Notifier interface {
 	Notify(ctx context.Context, req Request) error
 }
 
+// Broadcaster pushes a live JSON frame to a user's open real-time connections.
+// The realtime hub implements it. It is optional: when unset, in-app
+// notifications are still persisted, they are simply not pushed live.
+type Broadcaster interface {
+	Broadcast(userID uuid.UUID, payload []byte)
+}
+
+// wsFrame is the envelope pushed over the real-time channel.
+type wsFrame struct {
+	Type string                    `json:"type"`
+	Data *domain.InAppNotification `json:"data"`
+}
+
 // Dispatcher is the default Notifier. It records every attempt in the
 // notification log and delivers per channel, failing soft: a channel error is
 // logged and recorded but does not abort the other channels.
@@ -48,6 +69,7 @@ type Dispatcher struct {
 	emailSender email.Sender
 	smsSender   sms.Sender
 	repo        repository.NotificationRepository
+	broadcaster Broadcaster
 }
 
 // NewDispatcher constructs a Dispatcher. Any sender may be nil to disable that
@@ -55,6 +77,11 @@ type Dispatcher struct {
 func NewDispatcher(e email.Sender, s sms.Sender, repo repository.NotificationRepository) *Dispatcher {
 	return &Dispatcher{emailSender: e, smsSender: s, repo: repo}
 }
+
+// SetBroadcaster wires a real-time broadcaster so new in-app notifications are
+// pushed live to connected users. Optional and fail-soft: with none set (or a
+// nil hub), notifications are still persisted. Called once at startup.
+func (d *Dispatcher) SetBroadcaster(b Broadcaster) { d.broadcaster = b }
 
 var _ Notifier = (*Dispatcher)(nil)
 
@@ -132,15 +159,22 @@ func (d *Dispatcher) send(ctx context.Context, ch domain.NotificationChannel, re
 		if d.repo == nil {
 			return errChannelDisabled
 		}
-		return d.repo.InsertInApp(ctx, &domain.InAppNotification{
+		item := &domain.InAppNotification{
 			ID:             uuid.New(),
 			NotificationID: &rec.ID,
 			VenueID:        *req.VenueID,
 			UserID:         *req.UserID,
 			Title:          req.Subject,
 			Body:           req.Body,
+			WebLink:        req.WebLink,
+			MobileLink:     req.MobileLink,
 			CreatedAt:      time.Now().UTC(),
-		})
+		}
+		if err := d.repo.InsertInApp(ctx, item); err != nil {
+			return err
+		}
+		d.broadcast(item)
+		return nil
 	default:
 		return errUnknownChannel
 	}
@@ -156,4 +190,19 @@ func (d *Dispatcher) finalize(ctx context.Context, rec *domain.Notification, sen
 		return
 	}
 	_ = d.repo.MarkSent(ctx, rec.ID)
+}
+
+// broadcast pushes a freshly persisted in-app notification to the user's live
+// connections. Fail-soft: no broadcaster, a marshal error, or a user with no
+// open connection are all silent no-ops that never affect persistence.
+func (d *Dispatcher) broadcast(item *domain.InAppNotification) {
+	if d.broadcaster == nil {
+		return
+	}
+	payload, err := json.Marshal(wsFrame{Type: "notification", Data: item})
+	if err != nil {
+		log.Warn().Err(err).Msg("notification: failed to marshal realtime frame")
+		return
+	}
+	d.broadcaster.Broadcast(item.UserID, payload)
 }

@@ -146,6 +146,13 @@ func (r *UserRepo) SetEmailVerified(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+func (r *UserRepo) ActivateInvited(ctx context.Context, id uuid.UUID) error {
+	_, err := r.q(ctx).Exec(ctx,
+		`UPDATE users SET status=$2, updated_at=now() WHERE id=$1 AND status=$3 AND deleted_at IS NULL`,
+		id, domain.UserActive, domain.UserInvited)
+	return err
+}
+
 func (r *UserRepo) SoftDelete(ctx context.Context, venueID, id uuid.UUID) error {
 	ct, err := r.q(ctx).Exec(ctx, `
 		UPDATE users SET deleted_at=now(), status=$3, updated_at=now()

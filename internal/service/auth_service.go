@@ -92,7 +92,7 @@ func (s *AuthService) Login(ctx context.Context, venueSlug, email, password, ua,
 	if user.IsLocked() {
 		return nil, domain.ErrAccountLocked
 	}
-	if user.Status == domain.UserDisabled || user.Status == domain.UserDeleted {
+	if blocked(user) {
 		return nil, domain.ErrForbidden
 	}
 	if !hash.Compare(user.PasswordHash, password) {
@@ -140,6 +140,9 @@ func (s *AuthService) MFAVerify(ctx context.Context, mfaToken, code, ua, ip stri
 	if err != nil {
 		return nil, domain.ErrUnauthorized
 	}
+	if blocked(user) {
+		return nil, domain.ErrForbidden // suspended between the two steps
+	}
 	if s.mfa == nil {
 		return nil, domain.ErrMFANotEnabled
 	}
@@ -182,6 +185,10 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, ua, ip string) 
 	user, err := s.users.GetByID(ctx, sess.VenueID, sess.UserID)
 	if err != nil {
 		return nil, err
+	}
+	if blocked(user) {
+		_ = s.sessions.Revoke(ctx, sess.ID)
+		return nil, domain.ErrUnauthorized
 	}
 
 	roles, perms, err := s.resolve(ctx, user.ID)
@@ -287,6 +294,14 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 
 // issue creates a session and returns a fresh token pair.
 func (s *AuthService) issue(ctx context.Context, user *domain.User, venue *domain.Venue, ua, ip string) (*AuthResult, error) {
+	// The first sign-in, however it happens, completes an invitation. Orders and
+	// waiter calls are only routed to active staff.
+	if user.Status == domain.UserInvited {
+		if err := s.users.ActivateInvited(ctx, user.ID); err != nil {
+			return nil, err
+		}
+		user.Status = domain.UserActive
+	}
 	roles, perms, err := s.resolve(ctx, user.ID)
 	if err != nil {
 		return nil, err

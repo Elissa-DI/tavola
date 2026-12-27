@@ -27,14 +27,22 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 
 	v1 := router.Group("/api/v1")
 
+	// --- Real-time notification stream (WebSocket) ---
+	// Registered outside the standard bearer-header middleware: browsers cannot
+	// set an Authorization header on a WS handshake, so the handler authenticates
+	// from the `?token=<access_token>` query parameter instead.
+	if h.WS != nil {
+		v1.GET("/ws", h.WS.Stream)
+	}
+
 	// --- Public guest surface (no auth, read-only) ---
 	if h.Public != nil {
 		pub := v1.Group("/public")
 		pub.GET("/venues/:slug/menu", h.Public.Menu)
 		pub.GET("/venues/:slug/tables/:code", h.Public.ResolveTable)
-		// Guest "call a waiter" — unauthenticated, so rate-limited per client.
+		// Guest "call a waiter" — unauthenticated, so rate-limited per table.
 		pub.POST("/venues/:slug/tables/:code/call-waiter",
-			middleware.RateLimit(deps.Redis, middleware.PublicLimiter), h.Public.CallWaiter)
+			middleware.RateLimit(deps.Redis, middleware.TableLimiter), h.Public.CallWaiter)
 	}
 
 	// --- Platform super-admin (Tavola staff) ---
@@ -196,6 +204,7 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.GET("/tickets", middleware.RequirePermission(domain.PermOrdersView), h.Orders.ListTickets)
 				gated.PATCH("/tickets/:id/status", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetTicketStatus)
 				gated.PATCH("/tickets/:id/serve-timing", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetServeTiming)
+				gated.GET("/me/waiter-availability", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.GetWaiterAvailability)
 				gated.PUT("/me/waiter-availability", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetWaiterAvailability)
 				gated.GET("/me/tickets", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.MyTickets)
 				// Call-a-waiter management (raised by guests from the QR surface).

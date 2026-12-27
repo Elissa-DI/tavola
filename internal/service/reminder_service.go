@@ -58,6 +58,10 @@ func (s *ReminderService) RunTempPasswordReminders(ctx context.Context) (int, er
 					s.mail.Paragraph(plain) +
 					s.mail.Button("Set your password", s.cfg.Auth.AppBaseURL+"/forgot-password"))
 		}
+		// The in-app reader is already signed in, so link to change-password (the
+		// email above goes to forgot-password instead). No client mobile deep link:
+		// the recipient is staff.
+		webLink := "/change-password"
 		if err := s.notifier.Notify(ctx, notification.Request{
 			VenueID:  &vid,
 			UserID:   &uid,
@@ -67,6 +71,7 @@ func (s *ReminderService) RunTempPasswordReminders(ctx context.Context) (int, er
 			Body:     plain,
 			HTMLBody: html,
 			Template: "temp_password_reminder",
+			WebLink:  &webLink,
 		}); err != nil {
 			log.Warn().Err(err).Str("user", u.ID.String()).Msg("temp-password reminder failed")
 			continue
