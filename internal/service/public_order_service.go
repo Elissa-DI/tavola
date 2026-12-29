@@ -39,6 +39,8 @@ type TrackedOrder struct {
 	DrinksTiming  domain.ServeTiming `json:"drinks_timing"`
 	PlacedAt      time.Time          `json:"placed_at"`
 	Parts         []TrackedPart      `json:"parts"`
+	// AwaitingPayment means nothing is prepared until the guest has paid.
+	AwaitingPayment bool `json:"awaiting_payment"`
 	// MobileLink opens the same page in the guest app.
 	MobileLink string `json:"mobile_link"`
 }
@@ -120,7 +122,7 @@ func trackOrder(venue *domain.Venue, o *domain.Order) *TrackedOrder {
 		Token: o.PublicToken, Code: domain.OrderCode(o.ID), Status: o.Status, VenueName: venue.Name,
 		TableLabel: o.TableLabel, GuestName: o.GuestName, Notes: o.Notes, Currency: o.Currency,
 		SubtotalCents: o.SubtotalCents, DrinksTiming: o.DrinksTiming, PlacedAt: o.PlacedAt,
-		Parts: []TrackedPart{}, MobileLink: guestLink(venue.Slug, o.PublicToken),
+		Parts: []TrackedPart{}, MobileLink: guestLink(venue.Slug, o.PublicToken), AwaitingPayment: o.AwaitingPayment(),
 	}
 	for _, t := range o.Tickets {
 		part := TrackedPart{Name: partName(t), Status: partStatus(t), Items: []TrackedItem{}}

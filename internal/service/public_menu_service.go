@@ -61,6 +61,7 @@ func (s *PublicMenuService) activeTable(ctx context.Context, slug, code string) 
 // PublicMenu is the guest's view of a live menu, without internal routing data.
 type PublicMenu struct {
 	VenueName  string           `json:"venue_name"`
+	PayTiming  domain.PayTiming `json:"pay_timing"` // told before ordering
 	Categories []PublicCategory `json:"categories"`
 }
 
@@ -98,7 +99,7 @@ func (s *PublicMenuService) LiveMenu(ctx context.Context, slug string) (*PublicM
 	if err != nil {
 		return nil, err
 	}
-	out := &PublicMenu{VenueName: venue.Name, Categories: make([]PublicCategory, 0, len(cats))}
+	out := &PublicMenu{VenueName: venue.Name, PayTiming: venue.PayTiming, Categories: make([]PublicCategory, 0, len(cats))}
 	for _, c := range cats {
 		view := PublicCategory{ID: c.ID, Name: c.Name, Description: c.Description, Items: make([]PublicDish, 0, len(c.Items))}
 		for _, i := range c.Items {

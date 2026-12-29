@@ -93,6 +93,7 @@ func (s *VenueService) Create(ctx context.Context, in CreateVenueInput) (*Create
 		Deployment: domain.DeploymentPooled,
 		Status:     domain.VenueActive,
 		Modules:    defaultModules(),
+		PayTiming:  domain.PayFirst,
 	}
 	owner := &domain.User{
 		BaseEntity:         domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},

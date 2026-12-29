@@ -60,6 +60,7 @@ type PlatformSessionManager interface {
 // VenueManager extends VenueRepository with the platform's venue lifecycle.
 type VenueManager interface {
 	VenueRepository
+	SetPayTiming(ctx context.Context, id uuid.UUID, t domain.PayTiming) error
 	// SlugTaken also counts deleted venues, which still hold their slug.
 	SlugTaken(ctx context.Context, slug string) (bool, error)
 	ListDeleted(ctx context.Context) ([]domain.Venue, error)

@@ -34,6 +34,7 @@ var auditActionNames = map[string]string{
 	"DELETE /account/sessions":                   "Sign out other devices",
 	"DELETE /account/sessions/:":                 "Sign out a device",
 	"POST /subscription/toggle":                  "Switch feature on or off",
+	"PUT /venue/settings/pay-timing":             "Change when guests pay",
 	"POST /me/notifications/:/read":              "Mark notification read",
 	"POST /me/notifications/read":                "Mark notifications read",
 	"POST /me/devices":                           "Turn on phone notifications",

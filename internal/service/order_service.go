@@ -23,6 +23,7 @@ import (
 //   - order_dispatch.go  what follows from a change: status, waiters, tables
 //   - order_notify.go    who is told, and the live event
 type OrderService struct {
+	venues   repository.VenueRepository
 	orders   repository.OrderRepository
 	menu     repository.MenuRepository
 	tables   repository.TableRepository
@@ -37,6 +38,7 @@ type OrderService struct {
 
 // NewOrderService constructs an OrderService. events may be nil.
 func NewOrderService(
+	venues repository.VenueRepository,
 	orders repository.OrderRepository,
 	menu repository.MenuRepository,
 	tables repository.TableRepository,
@@ -47,7 +49,7 @@ func NewOrderService(
 	events VenueEvents,
 	tx repository.Tx,
 ) *OrderService {
-	return &OrderService{orders: orders, menu: menu, tables: tables, stations: stations, waiters: waiters,
+	return &OrderService{venues: venues, orders: orders, menu: menu, tables: tables, stations: stations, waiters: waiters,
 		calls: calls, notifier: notifier, events: events, tx: tx}
 }
 
@@ -88,7 +90,7 @@ type CreateOrderInput struct {
 	CreatedBy    *uuid.UUID // nil when the guest placed it
 	Source       domain.OrderSource
 	ClientKey    string // optional; a repeated key returns the first order
-	PayFirst     bool   // keep it from the stations until it is paid
+	PayFirst     bool   // hold it until it is paid; counts only when the venue leaves this open
 }
 
 // Create places an order: it snapshots each line from the live menu, computes
@@ -134,13 +136,18 @@ func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateO
 		}
 	}
 
+	venue, err := s.venues.GetByID(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now().UTC()
 	order := &domain.Order{
 		BaseEntity: domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
 		VenueID:    venueID, TableID: in.TableID, Type: in.Type, Status: domain.OrderOpen,
 		GuestName: strings.TrimSpace(in.GuestName), GuestPhone: phone,
 		Notes: strings.TrimSpace(in.Notes), CreatedBy: in.CreatedBy, PlacedAt: now,
-		Source: in.Source, DrinksTiming: in.DrinksTiming, ClientKey: in.ClientKey, PayFirst: in.PayFirst,
+		Source: in.Source, DrinksTiming: in.DrinksTiming, ClientKey: in.ClientKey,
 	}
 	if in.Source == domain.SourceGuest {
 		token, err := secret.Token(24)
@@ -206,6 +213,8 @@ func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateO
 	if order.Currency == "" {
 		order.Currency = "USD"
 	}
+	// Nothing to pay means nothing to wait for.
+	order.PayFirst = order.SubtotalCents > 0 && venue.PayTiming.Holds(in.PayFirst)
 	if in.Type == domain.OrderRemote && maxPrep > 0 {
 		eta := now.Add(time.Duration(maxPrep) * time.Minute)
 		order.ETAAt = &eta
@@ -243,7 +252,9 @@ func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateO
 	if err != nil {
 		return nil, err
 	}
-	if !placed.AwaitingPayment() {
+	if placed.AwaitingPayment() {
+		s.notifyPaymentDue(ctx, placed)
+	} else {
 		s.notifyPlaced(ctx, placed)
 	}
 	s.publish(venueID, eventOrders, order.ID)
@@ -603,10 +614,18 @@ func (s *OrderService) refuseIfUnpaid(ctx context.Context, venueID, orderID uuid
 }
 
 // Release sends a pay-first order to the stations without waiting for payment:
-// the guest pays at the end after all. Releasing twice changes nothing.
-func (s *OrderService) Release(ctx context.Context, venueID, orderID, actorID uuid.UUID) (*domain.Order, error) {
+// the guest pays at the end after all. Where paying first is the house rule, only
+// someone who runs the floor makes that exception. Releasing twice changes nothing.
+func (s *OrderService) Release(ctx context.Context, venueID, orderID uuid.UUID, actor OrderActor) (*domain.Order, error) {
+	venue, err := s.venues.GetByID(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	if venue.PayTiming == domain.PayFirst && !actor.manages() {
+		return nil, fmt.Errorf("%w: guests pay first here. A manager can make an exception", domain.ErrForbidden)
+	}
 	released := false
-	err := s.change(ctx, venueID, orderID, actorID, func(ctx context.Context, now time.Time, out *outcome) error {
+	err = s.change(ctx, venueID, orderID, actor.UserID, func(ctx context.Context, now time.Time, out *outcome) error {
 		order, err := s.orders.GetOrder(ctx, venueID, orderID)
 		if err != nil {
 			return err

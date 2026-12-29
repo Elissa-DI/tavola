@@ -51,6 +51,7 @@ var pushChannels = map[string]string{
 	"ticket_unstaffed":    "attention",
 	"ticket_waiting":      "attention",
 	"waiter_call_waiting": "attention",
+	"payment_due":         "attention",
 	"ticket_preparing":    "",
 }
 

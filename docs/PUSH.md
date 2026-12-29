@@ -44,7 +44,7 @@ sound file `<channel>.wav`:
 | `ticket_new` | `kitchen` |
 | `ticket_new_bar` | `bar` |
 | `ticket_cancelled` | `cancelled` |
-| `ticket_unstaffed`, `ticket_waiting`, `waiter_call_waiting` | `attention` |
+| `ticket_unstaffed`, `ticket_waiting`, `waiter_call_waiting`, `payment_due` | `attention` |
 | `ticket_preparing` | no push |
 | anything else | `update` |
 

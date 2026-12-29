@@ -263,7 +263,7 @@ func main() {
 		menuSvc := service.NewMenuService(menuRepo, stationRepo, uploadSvc, store)
 		tableSvc := service.NewTableService(tableRepo)
 		starterSvc := service.NewStarterService(postgres.NewStarterRepo(store), venueRepo, menuSvc, stationSvc, tableSvc, store)
-		orderSvc := service.NewOrderService(orderRepo, menuRepo, tableRepo, stationRepo, waiterRepo, waiterCallRepo, dispatcher, hub, store)
+		orderSvc := service.NewOrderService(venueRepo, orderRepo, menuRepo, tableRepo, stationRepo, waiterRepo, waiterCallRepo, dispatcher, hub, store)
 		orderSvc.SetGuestNotifier(pushSvc)
 		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo, orderRepo, orderSvc)
 
@@ -346,6 +346,7 @@ func main() {
 		})
 		h.Audits = handler.NewAuditHandler(auditSvc)
 		h.Role = handler.NewRoleHandler(roleSvc)
+		h.VenueSettings = handler.NewVenueSettingsHandler(service.NewVenueSettingsService(venueRepo))
 		h.Users = handler.NewUserHandler(userSvc)
 		h.Shifts = handler.NewShiftHandler(shiftSvc)
 		h.Account = handler.NewAccountHandler(accountSvc)

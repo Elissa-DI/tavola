@@ -56,6 +56,7 @@ at the same moment cannot miss each other.
 | Ready, nobody to send | managers, once per ticket | the order |
 | Cancelled | people preparing or carrying it, and whoever placed it | board or order |
 | Table call | the assigned waiter | `/calls` |
+| Waits for payment | cashiers, or managers without one | the order |
 
 Nobody is told about their own tap. "Managers" are people with
 `stations.manage`. Guests follow their order on the tracking page. Phones with the app
@@ -65,7 +66,7 @@ about it too (see `PUSH.md`).
 Each notification carries a `kind`, live and in `GET /me/notifications`. The web
 app picks the sound from it: `ticket_new` (kitchen), `ticket_new_bar`,
 `ticket_assigned`, `waiter_call`, `ticket_cancelled`, and one shared by
-`ticket_unstaffed`, `ticket_waiting` and `waiter_call_waiting`.
+`ticket_unstaffed`, `ticket_waiting`, `waiter_call_waiting` and `payment_due`.
 `ticket_preparing` is silent; anything else is a soft note.
 
 Screens stay current through the websocket: `orders.changed` (with `order_id`)
@@ -94,7 +95,8 @@ They carry no order data; clients refetch.
 
 - `type` is `dine_in` (needs `table_id`), `takeaway` or `remote`.
 - `drinks_timing` is `immediate` (default) or `with_order`.
-- `pay_first` (default `false`) holds the order until it is paid.
+- `pay_first` holds the order until it is paid. It only counts where guests
+  choose when to pay, see "When guests pay".
 - `client_key` makes a retry return the first order instead of a second one.
 - Names, prices, options and station are copied from the menu, so later menu
   edits never change a placed order. Prices sent by a client are ignored.
@@ -119,9 +121,28 @@ one with `PATCH /tickets/{id}/station` `{ "station_id": "<uuid>" }`
 (`stations.manage`, only while nobody has started). A deleted or inactive station
 counts as no station.
 
+## When guests pay
+
+The owner sets one rule for the venue. It applies to new orders, from staff and
+from guests; orders already placed keep their way.
+
+| `pay_timing` | A new order | Meant for |
+| --- | --- | --- |
+| `first` (default) | is held until it is paid | counters, takeaway |
+| `after` | is prepared at once, paid at the end | restaurants, bars |
+| `any` | is held only when sent with `"pay_first": true` | guests who pay before, during or after |
+
+- `GET /venue/settings` (any signed-in staff) answers `{ "pay_timing": "first" }`.
+- `PUT /venue/settings/pay-timing` `{ "pay_timing": "any" }` needs
+  `venue.payment_timing`, which only the Owner role has unless the owner gives it
+  to another role.
+- The guest menu carries `pay_timing`, and a tracked order `awaiting_payment`.
+- A bill can be created and paid, also in parts, at any moment under every rule.
+- An order that costs nothing is never held.
+
 ## Paying first
 
-With `"pay_first": true` the order is placed and its table is taken, but no
+The API answers `"pay_first": true` for an order that is held. It is placed and its table is taken, but no
 station sees its tickets or is told, and moving a ticket forward answers 422.
 
 1. Bill it with `POST /invoices` and take payment with `POST /invoices/{id}/pay`.
@@ -129,7 +150,12 @@ station sees its tickets or is told, and moving a ticket forward answers 422.
    and the order continues as usual. It is `completed` when served.
 
 `POST /orders/{id}/release` (`orders.create`) sends it to the stations unpaid: the
-guest pays at the end after all, and `pay_first` becomes `false`.
+guest pays at the end after all, and `pay_first` becomes `false`. Where the rule is
+`first`, only someone with `stations.manage` may make this exception (403).
+
+The people who take payments (`invoices.manage`) are told that an order waits:
+cashiers, or managers where there is no cashier. Nobody is told when whoever placed
+the order can take the payment.
 
 An order waits for payment while `pay_first` is true, `released_at` is empty and
 it is not cancelled.

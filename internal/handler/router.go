@@ -183,6 +183,12 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 			gated.DELETE("/account/email", h.Account.CancelEmailChange)
 			gated.DELETE("/account", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Account.DeleteAccount)
 
+			// The venue's own rules. Everyone reads them; the owner decides.
+			if h.VenueSettings != nil {
+				gated.GET("/venue/settings", h.VenueSettings.Get)
+				gated.PUT("/venue/settings/pay-timing", middleware.RequirePermission(domain.PermVenuePaymentTiming), h.VenueSettings.SetPayTiming)
+			}
+
 			// Owner-facing subscription: view the plan + entitlements, and toggle
 			// features the plan entitles the venue to.
 			if h.Subscription != nil {

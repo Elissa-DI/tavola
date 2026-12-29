@@ -7,6 +7,7 @@ const (
 	PermVenueView          = "venue.view"
 	PermVenueEdit          = "venue.edit"
 	PermVenueManageModules = "venue.manage_modules"
+	PermVenuePaymentTiming = "venue.payment_timing"
 
 	PermUsersView   = "users.view"
 	PermUsersManage = "users.manage"
@@ -57,6 +58,7 @@ var PermissionCatalog = map[string]string{
 	PermVenueView:          "View venue profile and settings",
 	PermVenueEdit:          "Edit venue profile and settings",
 	PermVenueManageModules: "Enable or disable feature modules",
+	PermVenuePaymentTiming: "Decide when guests pay",
 	PermUsersView:          "View staff users",
 	PermUsersManage:        "Create, update and disable staff users",
 	PermRolesView:          "View roles",

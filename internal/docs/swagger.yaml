@@ -259,8 +259,9 @@ definitions:
         maxLength: 1000
         type: string
       pay_first:
-        description: PayFirst keeps the order from the kitchen and bar until its bill
-          is paid.
+        description: |-
+          PayFirst holds the order until it is paid. It only counts in a venue where
+          guests choose when to pay (see /venue/settings).
         type: boolean
       table_id:
         type: string
@@ -771,6 +772,18 @@ definitions:
     required:
     - idempotency_key
     - method
+    type: object
+  internal_handler.payTimingRequest:
+    properties:
+      pay_timing:
+        description: PayTiming is first, after or any.
+        enum:
+        - first
+        - after
+        - any
+        type: string
+    required:
+    - pay_timing
     type: object
   internal_handler.planRequest:
     properties:
@@ -5951,6 +5964,43 @@ paths:
       summary: Set staff status
       tags:
       - users
+  /venue/settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Venue settings
+      tags:
+      - venue
+  /venue/settings/pay-timing:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: rule
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.payTimingRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Decide when guests pay
+      tags:
+      - venue
   /ws:
     get:
       parameters:

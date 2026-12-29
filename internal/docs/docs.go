@@ -7497,6 +7497,68 @@ const docTemplate = `{
                 }
             }
         },
+        "/venue/settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "venue"
+                ],
+                "summary": "Venue settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/venue/settings/pay-timing": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "venue"
+                ],
+                "summary": "Decide when guests pay",
+                "parameters": [
+                    {
+                        "description": "rule",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.payTimingRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/ws": {
             "get": {
                 "tags": [
@@ -7897,7 +7959,7 @@ const docTemplate = `{
                     "maxLength": 1000
                 },
                 "pay_first": {
-                    "description": "PayFirst keeps the order from the kitchen and bar until its bill is paid.",
+                    "description": "PayFirst holds the order until it is paid. It only counts in a venue where\nguests choose when to pay (see /venue/settings).",
                     "type": "boolean"
                 },
                 "table_id": {
@@ -8625,6 +8687,23 @@ const docTemplate = `{
                 "reference": {
                     "type": "string",
                     "maxLength": 200
+                }
+            }
+        },
+        "internal_handler.payTimingRequest": {
+            "type": "object",
+            "required": [
+                "pay_timing"
+            ],
+            "properties": {
+                "pay_timing": {
+                    "description": "PayTiming is first, after or any.",
+                    "type": "string",
+                    "enum": [
+                        "first",
+                        "after",
+                        "any"
+                    ]
                 }
             }
         },

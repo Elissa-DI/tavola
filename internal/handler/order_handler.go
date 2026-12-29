@@ -67,7 +67,8 @@ type createOrderRequest struct {
 	DrinksTiming string `json:"drinks_timing" validate:"omitempty,oneof=immediate with_order"`
 	// ClientKey makes a retried request return the first order.
 	ClientKey string `json:"client_key" validate:"omitempty,uuid"`
-	// PayFirst keeps the order from the kitchen and bar until its bill is paid.
+	// PayFirst holds the order until it is paid. It only counts in a venue where
+	// guests choose when to pay (see /venue/settings).
 	PayFirst bool `json:"pay_first"`
 }
 
@@ -216,8 +217,7 @@ func (h *OrderHandler) Release(c *gin.Context) {
 		return
 	}
 	vid, _ := venueID(c)
-	uid, _ := actorUserID(c)
-	order, err := h.orders.Release(c.Request.Context(), vid, id, uid)
+	order, err := h.orders.Release(c.Request.Context(), vid, id, orderActor(c))
 	if err != nil {
 		respondOrderError(c, err)
 		return

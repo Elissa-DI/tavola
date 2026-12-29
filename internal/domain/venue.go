@@ -58,6 +58,7 @@ type Venue struct {
 	Deployment DeploymentShape `json:"deployment"`
 	Status     VenueStatus     `json:"status"`
 	Modules    map[Module]bool `json:"modules"`
+	PayTiming  PayTiming       `json:"pay_timing"`
 	// PurgeAfter is when a deleted venue stops being restorable.
 	PurgeAfter *time.Time `json:"purge_after,omitempty"`
 }

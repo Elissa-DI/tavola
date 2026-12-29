@@ -403,9 +403,18 @@ that existing rows stay valid.
 - **Coming later (remote orders):** the web app no longer offers this order type.
   It needs a time picker, a scheduled start in the kitchen and a reminder before
   it can return. The API still accepts it, and old ones are still shown.
-- **Paying first by default:** staff choose this per order today. Let a venue
-  make it the rule, for takeaway or for guests who order from the table.
+- **A pay rule per order type:** the owner sets one rule for the whole venue. Let
+  takeaway be paid first while tables pay at the end.
+- **One bill for several rounds:** every order has its own bill today. A table that
+  orders four rounds and pays at the end needs them on one bill.
 - **Paying from the guest's phone:** needs the payment provider below.
+- **Tips:** staff can type a tip on a bill today, and the receipt shows it. Still
+  to build:
+  - Ask for a tip when the guest pays: 5, 10 or 15 percent, or any amount.
+  - Let a guest add a tip after the bill is paid.
+  - Let the owner turn tips on or off and choose the suggested amounts.
+  - Say who a tip is for: the waiter who served, or a pot shared by the shift.
+  - Report tips per person and per day, apart from sales and tax.
 - **Tracking links:** let them expire some time after the order is finished.
 
 ---

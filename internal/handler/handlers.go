@@ -12,6 +12,7 @@ type Handlers struct {
 	Verification  *VerificationHandler
 	Platform      *PlatformHandler
 	Role          *RoleHandler
+	VenueSettings *VenueSettingsHandler
 	Users         *UserHandler
 	Shifts        *ShiftHandler
 	Account       *AccountHandler

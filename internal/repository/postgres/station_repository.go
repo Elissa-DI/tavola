@@ -207,6 +207,30 @@ func (r *StationRepo) Managers(ctx context.Context, venueID uuid.UUID) ([]uuid.U
 		              WHERE ur.user_id=u.id AND rp.permission_code=$2)`, venueID, domain.PermStationsManage)
 }
 
+func (r *StationRepo) PaymentTakers(ctx context.Context, venueID uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := r.q(ctx).Query(ctx, `
+		SELECT u.id, bool_or(rp.permission_code=$3) FROM users u
+		JOIN user_roles ur ON ur.user_id=u.id
+		JOIN role_permissions rp ON rp.role_id=ur.role_id
+		WHERE u.venue_id=$1 AND u.deleted_at IS NULL AND u.status='active'
+		GROUP BY u.id HAVING bool_or(rp.permission_code=$2)`,
+		venueID, domain.PermInvoicesManage, domain.PermStationsManage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var id uuid.UUID
+		var manages bool
+		if err := rows.Scan(&id, &manages); err != nil {
+			return nil, err
+		}
+		out[id] = manages
+	}
+	return out, rows.Err()
+}
+
 func (r *StationRepo) userIDs(ctx context.Context, q string, args ...any) ([]uuid.UUID, error) {
 	rows, err := r.q(ctx).Query(ctx, q, args...)
 	if err != nil {

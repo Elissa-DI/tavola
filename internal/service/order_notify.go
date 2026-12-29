@@ -158,6 +158,45 @@ func (s *OrderService) notifyPlaced(ctx context.Context, o *domain.Order) {
 	s.notifyStations(ctx, o.VenueID, orderPlace(o.TableLabel, o.Type, o.GuestName), o.Tickets)
 }
 
+// notifyPaymentDue asks for the payment an order waits for. Somebody who placed
+// it and may take payments already has the button in front of them. Otherwise
+// cashiers hear of it, and managers only where nobody else handles money.
+func (s *OrderService) notifyPaymentDue(ctx context.Context, o *domain.Order) {
+	ctx = context.WithoutCancel(ctx)
+	takers, err := s.stations.PaymentTakers(ctx, o.VenueID)
+	if err != nil {
+		log.Warn().Err(err).Msg("could not load who takes payments")
+		return
+	}
+	body := fmt.Sprintf("Order %s is prepared as soon as it is paid.", domain.OrderCode(o.ID))
+	for _, id := range paymentAudience(takers, o.CreatedBy) {
+		s.tell(ctx, o.VenueID, id, "payment_due", "Take payment: "+orderPlace(o.TableLabel, o.Type, o.GuestName),
+			body, "/orders/"+o.ID.String(), map[string]any{"order_id": o.ID.String()})
+	}
+}
+
+// paymentAudience picks from the people who may take payments; the value says
+// whether they also run the floor.
+func paymentAudience(takers map[uuid.UUID]bool, placedBy *uuid.UUID) []uuid.UUID {
+	if placedBy != nil {
+		if _, can := takers[*placedBy]; can {
+			return nil
+		}
+	}
+	var cashiers, managers []uuid.UUID
+	for id, manages := range takers {
+		if manages {
+			managers = append(managers, id)
+		} else {
+			cashiers = append(cashiers, id)
+		}
+	}
+	if len(cashiers) > 0 {
+		return cashiers
+	}
+	return managers
+}
+
 // newTicketKind lets the bar and the kitchen sound different. Somebody who got
 // food as well as drinks hears the kitchen.
 func newTicketKind(tickets []domain.Ticket) string {

@@ -251,6 +251,9 @@ type StationRepository interface {
 	WorkersFor(ctx context.Context, venueID, stationID uuid.UUID) ([]uuid.UUID, error)
 	// Managers returns the active users who may manage stations (Owner, Manager).
 	Managers(ctx context.Context, venueID uuid.UUID) ([]uuid.UUID, error)
+	// PaymentTakers returns the active users who may take a payment, and whether
+	// each also runs the floor.
+	PaymentTakers(ctx context.Context, venueID uuid.UUID) (map[uuid.UUID]bool, error)
 	// HasLiveTickets reports whether a station still has work in progress.
 	HasLiveTickets(ctx context.Context, venueID, stationID uuid.UUID) (bool, error)
 }

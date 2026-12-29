@@ -65,8 +65,13 @@ func (r *VenueRepo) Update(ctx context.Context, v *domain.Venue) error {
 	return nil
 }
 
+// SetPayTiming writes only this rule, so it cannot undo another change.
+func (r *VenueRepo) SetPayTiming(ctx context.Context, id uuid.UUID, t domain.PayTiming) error {
+	return r.one(ctx, `UPDATE venues SET pay_timing=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id, t)
+}
+
 const venueSelect = `SELECT id, name, slug, venue_type, deployment, status, modules,
-	created_at, updated_at, deleted_at, purge_after FROM venues `
+	pay_timing, created_at, updated_at, deleted_at, purge_after FROM venues `
 
 func (r *VenueRepo) List(ctx context.Context) ([]domain.Venue, error) {
 	return r.list(ctx, `WHERE deleted_at IS NULL ORDER BY created_at DESC`)
@@ -132,7 +137,7 @@ func scanVenue(s scanner) (*domain.Venue, error) {
 	var v domain.Venue
 	var modules []byte
 	if err := s.Scan(&v.ID, &v.Name, &v.Slug, &v.Type, &v.Deployment, &v.Status, &modules,
-		&v.CreatedAt, &v.UpdatedAt, &v.DeletedAt, &v.PurgeAfter); err != nil {
+		&v.PayTiming, &v.CreatedAt, &v.UpdatedAt, &v.DeletedAt, &v.PurgeAfter); err != nil {
 		return nil, err
 	}
 	if len(modules) > 0 {

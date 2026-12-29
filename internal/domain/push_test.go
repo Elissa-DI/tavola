@@ -29,7 +29,7 @@ func TestPushChannel(t *testing.T) {
 	want := map[string]string{
 		"ticket_assigned": "deliver", "waiter_call": "call", "ticket_new": "kitchen", "ticket_new_bar": "bar",
 		"ticket_cancelled": "cancelled", "ticket_unstaffed": "attention", "ticket_waiting": "attention",
-		"waiter_call_waiting": "attention", "ticket_ready": "update", "shift_change": "update", "": "update",
+		"waiter_call_waiting": "attention", "payment_due": "attention", "ticket_ready": "update", "shift_change": "update", "": "update",
 	}
 	for kind, channel := range want {
 		if got, ok := PushChannel(kind); got != channel || !ok {
