@@ -224,7 +224,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	sid, _ := sessionID(c)
 	if err := h.auth.ChangePassword(c.Request.Context(), vid, uid, sid,
 		req.CurrentPassword, req.NewPassword); err != nil {
-		respondError(c, err)
+		respondAccountError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"message": "password changed; refresh your token to continue"})

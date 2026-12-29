@@ -47,12 +47,17 @@ type InAppNotification struct {
 	NotificationID *uuid.UUID `json:"notification_id,omitempty"`
 	VenueID        uuid.UUID  `json:"venue_id"`
 	UserID         uuid.UUID  `json:"user_id"`
-	Title          string     `json:"title"`
-	Body           string     `json:"body"`
+	// Kind is the notification's template, e.g. "ticket_new". Clients pick the
+	// alert sound from it.
+	Kind  string `json:"kind,omitempty"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
 	// WebLink is an in-app path for the staff web app (e.g. "/orders/<id>").
 	WebLink *string `json:"web_link,omitempty"`
 	// MobileLink is a deep link (scheme tavola://) for the future client mobile app.
-	MobileLink *string    `json:"mobile_link,omitempty"`
-	ReadAt     *time.Time `json:"read_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	MobileLink *string `json:"mobile_link,omitempty"`
+	// Metadata names what the notification is about, e.g. order_id or call_id.
+	Metadata  map[string]any `json:"metadata,omitempty"`
+	ReadAt    *time.Time     `json:"read_at,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
 }

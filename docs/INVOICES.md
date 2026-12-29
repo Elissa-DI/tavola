@@ -40,7 +40,8 @@ Rejected: a cancelled order (422); an order that already has an active invoice
 
 ## Reading
 
-- `GET /invoices?status=` (invoices.view) — list, newest first.
+- `GET /invoices?status=` (invoices.view) — list, newest first. Each row has
+  `payment_methods`, the methods used so far, for filtering.
 - `GET /invoices/{id}` (invoices.view) — one invoice with its `items` and
   `payments`. `amount_paid_cents` and `total_cents` give the balance.
 
@@ -73,8 +74,10 @@ refund it instead.
 - **Idempotent**: repeating a call with the same `idempotency_key` never charges
   twice — it returns the current invoice unchanged. (A key whose charge *failed*
   returns 402; retry with a new key.)
-- When the balance reaches zero the invoice flips to `paid`, its **order is
-  marked `completed`**, and a **PDF receipt is emailed** to `guest_email` (and an
+- When the balance reaches zero the invoice flips to `paid`. A served order is
+  then **`completed`**; one that is still being prepared completes when it is
+  served, and one that had to be paid first goes to the stations (see
+  `ORDERS.md`). A **PDF receipt is emailed** to `guest_email` (and an
   SMS note sent to `guest_phone`) if present.
 - Overpaying the balance is rejected (422). A provider decline returns **402**.
 
@@ -105,7 +108,7 @@ negative `amount_cents`), and — when nothing paid remains — marks the invoic
 - `GET /invoices/{id}/receipt.pdf` (invoices.view) — streams the receipt as a
   PDF (`application/pdf`, shown inline). Use this for in-app preview/print.
 - `POST /invoices/{id}/receipt` (invoices.view) — `{ "email": "..." }` (optional;
-  defaults to the invoice's `guest_email`) re-sends the PDF receipt by email.
+  defaults to the invoice's `guest_email`) re-sends the PDF receipt by email. An invalid address is refused with 422.
 
 The receipt carries the venue identity, invoice number and date, the line items,
 the subtotal/tax/tip/discount/total, the payments taken, and the balance.

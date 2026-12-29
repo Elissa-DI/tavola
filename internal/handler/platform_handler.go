@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Elissa-DI/tavola/internal/domain"
+	"github.com/Elissa-DI/tavola/internal/middleware"
 	"github.com/Elissa-DI/tavola/internal/service"
 	"github.com/Elissa-DI/tavola/pkg/response"
 )
@@ -105,7 +106,7 @@ func (h *PlatformHandler) ChangePassword(c *gin.Context) {
 	}
 	aid, _ := platformAdminID(c)
 	if err := h.auth.ChangePassword(c.Request.Context(), aid, req.CurrentPassword, req.NewPassword); err != nil {
-		respondError(c, err)
+		respondPlatformError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"message": "password changed; sign in again"})
@@ -113,13 +114,13 @@ func (h *PlatformHandler) ChangePassword(c *gin.Context) {
 
 type createVenueRequest struct {
 	VenueName  string `json:"venue_name" validate:"required,min=2,max=120"`
-	VenueType  string `json:"venue_type" validate:"omitempty,oneof=restaurant bar cafe hybrid"`
+	VenueType  string `json:"venue_type" validate:"required,max=40"`
 	OwnerEmail string `json:"owner_email" validate:"required,email"`
 	FirstName  string `json:"first_name" validate:"omitempty,max=80"`
 	LastName   string `json:"last_name" validate:"omitempty,max=80"`
 }
 
-// CreateVenue provisions a venue and its owner (returns a temporary password).
+// CreateVenue provisions a venue and emails its owner a set-password link.
 // @Summary  Create a venue and its owner
 // @Tags     platform
 // @Accept   json
@@ -141,9 +142,11 @@ func (h *PlatformHandler) CreateVenue(c *gin.Context) {
 		LastName:   req.LastName,
 	})
 	if err != nil {
-		respondError(c, err)
+		respondPlatformError(c, err)
 		return
 	}
+	middleware.SetAuditTarget(c, res.Venue.ID.String())
+	middleware.SetAuditVenue(c, res.Venue.ID)
 	response.Created(c, res)
 }
 

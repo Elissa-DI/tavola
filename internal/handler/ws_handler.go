@@ -69,6 +69,10 @@ func NewWSHandler(hub *realtime.Hub, mgr *jwt.Manager, sessions middleware.Sessi
 				if err != nil {
 					return false
 				}
+				// React Native on Android sends the API's own address as origin.
+				if strings.EqualFold(u.Host, r.Host) {
+					return true
+				}
 				_, ok := allowed[strings.ToLower(u.Scheme+"://"+u.Host)]
 				return ok
 			},
@@ -109,7 +113,9 @@ func (h *WSHandler) Stream(c *gin.Context) {
 		return
 	}
 	auth := realtime.Auth{
-		Alive: func(ctx context.Context) bool { return h.sessionActive(ctx, claims.SessionID) },
+		Alive:   func(ctx context.Context) bool { return h.sessionActive(ctx, claims.SessionID) },
+		VenueID: claims.VenueID,
+		Perms:   claims.Perms,
 	}
 	if claims.ExpiresAt != nil {
 		auth.ExpiresAt = claims.ExpiresAt.Time

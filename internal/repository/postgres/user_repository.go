@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -165,6 +166,116 @@ func (r *UserRepo) SoftDelete(ctx context.Context, venueID, id uuid.UUID) error 
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// staffProfileCols adds a person's roles, shift state and last sign-in to userCols.
+const staffProfileCols = userCols + `,
+	COALESCE((SELECT json_agg(json_build_object('id', ro.id, 'name', ro.name, 'is_system', ro.is_system) ORDER BY ro.name)
+		FROM user_roles ur JOIN roles ro ON ro.id = ur.role_id WHERE ur.user_id = users.id), '[]'),
+	EXISTS (SELECT 1 FROM waiter_availability w
+		WHERE w.user_id = users.id AND w.venue_id = users.venue_id AND w.available),
+	(SELECT max(s.created_at) FROM sessions s WHERE s.user_id = users.id)`
+
+// withExtra scans columns selected after the ones scanUser knows about.
+type withExtra struct {
+	scanner
+	extra []any
+}
+
+func (w withExtra) Scan(dest ...any) error { return w.scanner.Scan(append(dest, w.extra...)...) }
+
+func scanStaff(s scanner) (*domain.StaffProfile, error) {
+	var p domain.StaffProfile
+	var roles []byte
+	u, err := scanUser(withExtra{s, []any{&roles, &p.OnShift, &p.LastSignInAt}})
+	if err != nil {
+		return nil, err
+	}
+	p.User = *u
+	return &p, json.Unmarshal(roles, &p.Roles)
+}
+
+func (r *UserRepo) staffOne(ctx context.Context, where string, args ...any) (*domain.StaffProfile, error) {
+	p, err := scanStaff(r.q(ctx).QueryRow(ctx, `SELECT `+staffProfileCols+` FROM users `+where, args...))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	return p, err
+}
+
+func (r *UserRepo) ListStaff(ctx context.Context, venueID uuid.UUID, withRemoved bool) ([]domain.StaffProfile, error) {
+	rows, err := r.q(ctx).Query(ctx, `SELECT `+staffProfileCols+` FROM users
+		WHERE venue_id=$1 AND (deleted_at IS NULL OR $2) ORDER BY deleted_at IS NOT NULL, created_at`,
+		venueID, withRemoved)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.StaffProfile{}
+	for rows.Next() {
+		p, err := scanStaff(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+	}
+	return out, rows.Err()
+}
+
+func (r *UserRepo) GetStaff(ctx context.Context, venueID, id uuid.UUID) (*domain.StaffProfile, error) {
+	return r.staffOne(ctx, `WHERE venue_id=$1 AND id=$2`, venueID, id)
+}
+
+func (r *UserRepo) GetStaffByEmail(ctx context.Context, venueID uuid.UUID, email string) (*domain.StaffProfile, error) {
+	return r.staffOne(ctx, `WHERE venue_id=$1 AND lower(email)=lower($2)`, venueID, email)
+}
+
+func (r *UserRepo) ReplaceRoles(ctx context.Context, userID uuid.UUID, roleIDs []uuid.UUID) error {
+	if _, err := r.q(ctx).Exec(ctx,
+		`DELETE FROM user_roles WHERE user_id=$1 AND NOT role_id = ANY($2)`, userID, roleIDs); err != nil {
+		return err
+	}
+	_, err := r.q(ctx).Exec(ctx, `INSERT INTO user_roles (user_id, role_id)
+		SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING`, userID, roleIDs)
+	return err
+}
+
+func (r *UserRepo) Restore(ctx context.Context, venueID, id uuid.UUID, status domain.UserStatus) error {
+	ct, err := r.q(ctx).Exec(ctx, `
+		UPDATE users SET deleted_at=NULL, status=$3, updated_at=now()
+		WHERE venue_id=$1 AND id=$2 AND deleted_at IS NOT NULL`, venueID, id, status)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *UserRepo) ExpireTokens(ctx context.Context, id uuid.UUID) error {
+	_, err := r.q(ctx).Exec(ctx, `UPDATE sessions SET stale_refresh_hash = refresh_token_hash
+		WHERE user_id=$1 AND revoked_at IS NULL AND expires_at > now()`, id)
+	return err
+}
+
+func (r *UserRepo) StaffActivity(ctx context.Context, venueID, userID uuid.UUID, limit int) ([]domain.StaffActivity, error) {
+	rows, err := r.q(ctx).Query(ctx, `
+		SELECT action, path, status, created_at FROM audit_logs
+		WHERE actor_user_id=$1 AND venue_id=$2 ORDER BY created_at DESC LIMIT $3`, userID, venueID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.StaffActivity{}
+	for rows.Next() {
+		var a domain.StaffActivity
+		if err := rows.Scan(&a.Action, &a.Path, &a.Status, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func (r *UserRepo) StaleTempPasswords(ctx context.Context, createdBefore, remindedBefore time.Time, maxReminders int) ([]domain.User, error) {

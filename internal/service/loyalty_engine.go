@@ -215,14 +215,37 @@ func (s *LoyaltyService) ApplyPromotion(ctx context.Context, venueID, invoiceID 
 	if err != nil {
 		return nil, fmt.Errorf("%w: unknown or inactive code", domain.ErrInvalidInput)
 	}
-	return s.applyPromotionRow(ctx, venueID, invoiceID, promo, guestID)
+	return s.discountInTx(ctx, func(ctx context.Context) (*ApplyResult, error) {
+		return s.applyPromotionRow(ctx, venueID, invoiceID, promo, guestID)
+	})
+}
+
+// discountInTx keeps the invoice locked from reading it to writing the discount,
+// so a payment taken at the same moment cannot be overwritten.
+func (s *LoyaltyService) discountInTx(ctx context.Context, apply func(context.Context) (*ApplyResult, error)) (*ApplyResult, error) {
+	var out *ApplyResult
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		out, err = apply(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ApplyBestDiscount applies the single best eligible automatic promotion (and
 // the guest's tier discount, if any) to an unpaid invoice — never stacking, so
 // the guest always gets the largest applicable discount, once.
 func (s *LoyaltyService) ApplyBestDiscount(ctx context.Context, venueID, invoiceID uuid.UUID, guestID *uuid.UUID) (*ApplyResult, error) {
-	inv, err := s.invoices.GetInvoice(ctx, venueID, invoiceID)
+	return s.discountInTx(ctx, func(ctx context.Context) (*ApplyResult, error) {
+		return s.applyBestDiscount(ctx, venueID, invoiceID, guestID)
+	})
+}
+
+func (s *LoyaltyService) applyBestDiscount(ctx context.Context, venueID, invoiceID uuid.UUID, guestID *uuid.UUID) (*ApplyResult, error) {
+	inv, err := s.invoices.LockInvoice(ctx, venueID, invoiceID)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +316,7 @@ func (s *LoyaltyService) tierDiscount(ctx context.Context, venueID uuid.UUID, gu
 
 // applyPromotionRow validates and applies a specific promotion to an invoice.
 func (s *LoyaltyService) applyPromotionRow(ctx context.Context, venueID, invoiceID uuid.UUID, promo *domain.Promotion, guestID *uuid.UUID) (*ApplyResult, error) {
-	inv, err := s.invoices.GetInvoice(ctx, venueID, invoiceID)
+	inv, err := s.invoices.LockInvoice(ctx, venueID, invoiceID)
 	if err != nil {
 		return nil, err
 	}

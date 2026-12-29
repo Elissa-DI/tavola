@@ -103,7 +103,7 @@ func (h *MFAHandler) Disable(c *gin.Context) {
 	uid, _ := actorUserID(c)
 	vid, _ := venueID(c)
 	if err := h.mfa.Disable(c.Request.Context(), vid, uid, req.Password); err != nil {
-		respondError(c, err)
+		respondAccountError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"message": "MFA disabled"})
@@ -127,7 +127,7 @@ func (h *MFAHandler) RegenerateRecoveryCodes(c *gin.Context) {
 	vid, _ := venueID(c)
 	codes, err := h.mfa.RegenerateRecoveryCodes(c.Request.Context(), vid, uid, req.Password)
 	if err != nil {
-		respondError(c, err)
+		respondAccountError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"recovery_codes": codes})

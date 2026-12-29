@@ -120,8 +120,8 @@ func (s *PlatformAuthService) Refresh(ctx context.Context, refreshToken, ua, ip 
 		return nil, domain.ErrUnauthorized
 	}
 	admin, err := s.admins.GetByID(ctx, sess.AdminID)
-	if err != nil {
-		return nil, err
+	if err != nil || admin.Status != domain.UserActive {
+		return nil, domain.ErrUnauthorized
 	}
 	newRefresh, err := s.jwt.Generate(jwt.Claims{
 		UserID: admin.ID, SessionID: sess.ID, Platform: true, Type: jwt.RefreshToken,
@@ -161,7 +161,7 @@ func (s *PlatformAuthService) ChangePassword(ctx context.Context, adminID uuid.U
 		return err
 	}
 	if !hash.Compare(admin.PasswordHash, oldPassword) {
-		return domain.ErrInvalidCreds
+		return domain.ErrWrongPassword
 	}
 	pwHash, err := hash.Password(newPassword)
 	if err != nil {

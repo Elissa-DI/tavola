@@ -43,6 +43,10 @@ func (f *fakeRepo) MarkInAppRead(context.Context, uuid.UUID, uuid.UUID, uuid.UUI
 	return nil
 }
 
+func (f *fakeRepo) MarkInAppReadMany(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) (int, error) {
+	return 0, nil
+}
+
 // fakeEmail records calls and can be told to fail.
 type fakeEmail struct {
 	calls int

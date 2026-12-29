@@ -19,7 +19,7 @@ type PlatformAdminRepo struct{ *Store }
 // NewPlatformAdminRepo constructs a PlatformAdminRepo.
 func NewPlatformAdminRepo(s *Store) *PlatformAdminRepo { return &PlatformAdminRepo{s} }
 
-var _ repository.PlatformAdminRepository = (*PlatformAdminRepo)(nil)
+var _ repository.PlatformAdminManager = (*PlatformAdminRepo)(nil)
 
 const platformAdminCols = `id, email, password_hash, name, status,
 	must_change_password, password_changed_at, failed_login_count, locked_until,
@@ -103,4 +103,84 @@ func (r *PlatformAdminRepo) scanOne(ctx context.Context, where string, args ...a
 		return nil, err
 	}
 	return &a, nil
+}
+
+func (r *PlatformAdminRepo) List(ctx context.Context) ([]domain.PlatformAdminView, error) {
+	rows, err := r.q(ctx).Query(ctx, `
+		SELECT a.id, a.email, a.name, a.status, a.must_change_password, a.password_changed_at,
+			a.locked_until, a.created_at, a.updated_at, s.last_at, COALESCE(s.active, 0)
+		FROM platform_admins a
+		LEFT JOIN LATERAL (
+			SELECT max(created_at) AS last_at,
+				count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > now()) AS active
+			FROM platform_sessions WHERE admin_id = a.id
+		) s ON true
+		WHERE a.deleted_at IS NULL ORDER BY a.created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.PlatformAdminView{}
+	for rows.Next() {
+		var a domain.PlatformAdminView
+		if err := rows.Scan(&a.ID, &a.Email, &a.Name, &a.Status, &a.MustChangePassword, &a.PasswordChangedAt,
+			&a.LockedUntil, &a.CreatedAt, &a.UpdatedAt, &a.LastSessionAt, &a.ActiveSessions); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (r *PlatformAdminRepo) GetAnyByEmail(ctx context.Context, email string) (*domain.PlatformAdmin, error) {
+	return r.scanOne(ctx, `WHERE lower(email)=lower($1)`, email)
+}
+
+func (r *PlatformAdminRepo) UpdateName(ctx context.Context, id uuid.UUID, name string) error {
+	return r.one(ctx, `UPDATE platform_admins SET name=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id, name)
+}
+
+func (r *PlatformAdminRepo) SetStatus(ctx context.Context, id uuid.UUID, status domain.UserStatus) error {
+	return r.one(ctx, `UPDATE platform_admins SET status=$2, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id, status)
+}
+
+func (r *PlatformAdminRepo) SoftDelete(ctx context.Context, id uuid.UUID) error {
+	return r.one(ctx, `UPDATE platform_admins SET deleted_at=now(), status=$2, updated_at=now()
+		WHERE id=$1 AND deleted_at IS NULL`, id, domain.UserDisabled)
+}
+
+func (r *PlatformAdminRepo) Revive(ctx context.Context, id uuid.UUID, name, passwordHash string) error {
+	return r.one(ctx, `UPDATE platform_admins SET deleted_at=NULL, status=$2, name=$3, password_hash=$4,
+			must_change_password=true, failed_login_count=0, locked_until=NULL, updated_at=now()
+		WHERE id=$1 AND deleted_at IS NOT NULL`, id, domain.UserInvited, name, passwordHash)
+}
+
+func (r *PlatformAdminRepo) LockActive(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := r.q(ctx).Query(ctx, `SELECT id FROM platform_admins
+		WHERE deleted_at IS NULL AND status = 'active' ORDER BY id FOR UPDATE`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func (r *PlatformAdminRepo) CreateToken(ctx context.Context, t *domain.PlatformAdminToken) error {
+	_, err := r.q(ctx).Exec(ctx, `INSERT INTO platform_admin_tokens (id, admin_id, token_hash, expires_at, created_at)
+		VALUES ($1,$2,$3,$4,$5)`, t.ID, t.AdminID, t.TokenHash, t.ExpiresAt, t.CreatedAt)
+	return err
+}
+
+func (r *PlatformAdminRepo) ConsumeToken(ctx context.Context, tokenHash string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := r.q(ctx).QueryRow(ctx, `UPDATE platform_admin_tokens SET used_at=now()
+		WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now() RETURNING admin_id`, tokenHash).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, domain.ErrNotFound
+	}
+	return id, err
+}
+
+func (r *PlatformAdminRepo) DeleteTokens(ctx context.Context, adminID uuid.UUID) error {
+	_, err := r.q(ctx).Exec(ctx, `DELETE FROM platform_admin_tokens WHERE admin_id=$1`, adminID)
+	return err
 }

@@ -267,3 +267,168 @@ down entirely by the control plane, idempotently. Quotas: every metered and
 counted limit is enforced at the action, fails closed, and has a defined
 downgrade policy. Enforcement path: grace-window reads/writes behave per §4 and
 entitlement changes propagate across all instances within seconds.
+
+---
+
+# Venue deletion: retention window, then purge
+
+**Status:** soft delete ships now. The purge described here is deferred.
+
+The usual name for this is a *soft delete with a retention (grace) period,
+followed by a hard-delete purge*.
+
+## What ships now
+
+Deleting a venue sets `deleted_at` and records when its data becomes eligible
+for removal, 30 days later. Sign-in, existing sessions and the public pages stop
+at once. A platform admin can restore the venue during those 30 days.
+
+## What is deferred
+
+A scheduled job that removes the data of venues past their purge date, slowly:
+
+1. Pick a few venues per run, and claim each one so two servers never work on
+   the same venue.
+2. Delete in small batches, children before parents (order items, tickets,
+   orders, payments, invoices, guests, menu, tables, sessions, users), pausing
+   between batches so live venues are not slowed down.
+3. Remove the venue's files from object storage by its own key prefix.
+4. Save progress after each batch, so a restart continues where it stopped.
+5. Remove the venue row last, and keep one audit record that the purge finished.
+
+## Decide before building
+
+- Invoices and payments may have to be kept for tax law. If so, keep them
+  without personal data instead of deleting them.
+- Email the owner when the venue is deleted, and again 7 days before the purge,
+  with a way to export their data.
+- Backups keep deleted data until they expire. State that period publicly.
+
+## Done when
+
+- A restored venue is never purged, even if it is restored mid-run.
+- A purge stopped at any point can be resumed, and running it twice is harmless.
+- A test proves that no row or file of the venue is left, and that no other
+  venue lost anything.
+
+---
+
+# Staff profile photos
+
+**Status:** deferred. Dish images ship now, on the same storage.
+
+Staff photos reuse the upload endpoint's checks and the single `file-upload`
+component. What remains is a photo field on users, a separate storage prefix with
+its own permission rule (people change their own photo, managers can remove one),
+a square crop, small thumbnails for lists, and the photo in the header menu, the
+staff list, the roster and the waiter's name on orders. Photos are personal
+data: they are not public like menu images, and account erasure must delete them.
+
+---
+
+# Order tracking over WhatsApp
+
+**Status:** deferred. The web tracking page ships with guest ordering.
+
+When a guest leaves a phone number with an order, Tavola sends them a WhatsApp
+message with their order number and a tracking link. The venue's screen shows the
+same numbers under "Preparing" and "Ready to collect", as fast-food counters do.
+
+## Rough shape
+
+- A `whatsapp` channel in the notification dispatcher, behind a provider
+  interface like email and SMS, with SMS as the fallback.
+- Approved message templates (WhatsApp requires them for messages a business
+  starts): order received, being prepared, ready, cancelled.
+- A short daily order number per venue. The long id stays internal.
+- A full-screen display page for a TV, opened with a venue display token. It
+  shows order numbers only, never names or phone numbers.
+
+## Do it properly
+
+- The number is used for this order only. Marketing needs separate consent.
+- Check and normalise numbers to international format before sending.
+- Limit messages per number and per venue, because each one costs money and an
+  open form can be abused to message strangers.
+- Record delivery results, and let people opt out.
+
+---
+
+# Venue types and other lists managed by the platform
+
+Venue types are managed by the platform admin. Other lists are still fixed in
+code: allergens, dietary tags, payment methods and waiter-call reasons. Move one
+into the database when a venue needs to change it, keeping its stable keys so
+that existing rows stay valid.
+
+---
+
+# Menu and images: later refinements
+
+- **Images:** make thumbnails for lists, and strip photo metadata on upload.
+  Phone photos can contain the place where they were taken, and menu images are
+  public. Deleted dishes keep their image until the 30-day purge removes it.
+- **Currency:** give each venue a default currency. New dishes copy the first
+  dish's currency today, and fall back to USD.
+- **Stable option ids:** editing a dish recreates its variants and options, so a
+  cart that was already open can hold ids that no longer exist. Update them in
+  place instead.
+- **"Free from" allergen filter:** the shared filter keeps rows that match any
+  choice. That is unsafe for allergies, so this needs its own exclude filter.
+- **Suggested data:** let platform admins edit the suggestions, and offer them
+  for loyalty programs, promotions, shift templates and staff roles.
+- **Frontend tests:** add a test runner, starting with the file-picking rules.
+
+---
+
+# Shifts and staff: later refinements
+
+- **Clocking in:** attendance is taken from the roster today. Let staff clock in
+  and out themselves, and show the difference from the plan.
+- **Downtime:** a shift that starts and ends while the API is down leaves no
+  attendance record. Rebuild missing records from the roster after a restart.
+- **Several servers:** run scheduled jobs on one server at a time.
+- **Role changes mid-shift:** someone who starts taking orders during a shift is
+  not switched on until their next one.
+- **Staff limits:** enforce the plan's staff limit on invite and on restore.
+
+---
+
+# Orders: later refinements
+
+- **Push notifications for guests:** the API already returns a mobile link for a
+  guest's order. Send a push when the guest app exists.
+- **Guest ordering switch:** let a venue turn ordering from the table off and
+  keep the menu view-only.
+- **Coming later (remote orders):** the web app no longer offers this order type.
+  It needs a time picker, a scheduled start in the kitchen and a reminder before
+  it can return. The API still accepts it, and old ones are still shown.
+- **Paying first by default:** staff choose this per order today. Let a venue
+  make it the rule, for takeaway or for guests who order from the table.
+- **Paying from the guest's phone:** needs the payment provider below.
+- **Tracking links:** let them expire some time after the order is finished.
+
+---
+
+# Billing for plans: later refinements
+
+- **Payment provider:** connect Irembo Pay or CentriPay behind the checkout
+  provider interface. Its webhook must verify the signature and settle through
+  the same code as the test payment.
+- **Renewals:** reminders before the period ends, and automatic renewal.
+- **Trials and limits:** end trials on their date, and enforce plan limits.
+- **Notices:** a notice is lost if the server stops between saving a payment and
+  sending it. Store notices with the payment and send them from there.
+
+---
+
+# Platform settings: later refinements
+
+The admin Settings page shows these under "Coming later". Take one off that list
+when it is built.
+
+- **Payment provider for plans:** choose it and enter its keys in the console.
+  Today it is set in the server's environment.
+- **Default currency for new venues:** see "Menu and images" above.
+- **Languages:** translate emails and the guest pages.
+- **Retention:** how long audit records, notifications and old orders are kept.

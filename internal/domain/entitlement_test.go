@@ -136,3 +136,32 @@ func TestPackageQuota_UnlimitedWhenAbsentOrNegative(t *testing.T) {
 		t.Fatalf("expected 3, got %d ok=%v", got, ok)
 	}
 }
+
+func TestShiftsNeedStaff(t *testing.T) {
+	pkg := &Package{Key: "pro", Features: []Feature{FeatureStaff, FeatureShifts}}
+	on := func(mods ...Module) Venue {
+		v := Venue{Modules: map[Module]bool{}}
+		for _, m := range mods {
+			v.Modules[m] = true
+		}
+		return v
+	}
+	full := ResolveEntitlements(uuid.New(), pkg, &Subscription{State: SubActive}, time.Now())
+	if !full.Allows(FeatureShifts) || !FeatureOn(full, on(ModuleStaff, ModuleShifts), FeatureShifts) {
+		t.Fatal("shifts must work when staff and shifts are in the plan and on")
+	}
+	if FeatureOn(full, on(ModuleShifts), FeatureShifts) {
+		t.Fatal("shifts must not count while staff is switched off")
+	}
+	if got := MissingRequirements(full, on(), FeatureShifts); len(got) != 1 || got[0].Key != FeatureStaff {
+		t.Fatalf("expected staff to be missing, got %v", got)
+	}
+	if got := DependentsOn(full, on(ModuleStaff, ModuleShifts), FeatureStaff); len(got) != 1 || got[0].Key != FeatureShifts {
+		t.Fatalf("expected shifts to depend on staff, got %v", got)
+	}
+	revoked := ResolveEntitlements(uuid.New(), pkg,
+		&Subscription{State: SubActive, Revokes: []Feature{FeatureStaff}}, time.Now())
+	if revoked.Allows(FeatureShifts) {
+		t.Fatal("losing staff from the plan must take shifts with it")
+	}
+}

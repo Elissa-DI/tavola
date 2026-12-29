@@ -35,14 +35,29 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 		v1.GET("/ws", h.WS.Stream)
 	}
 
-	// --- Public guest surface (no auth, read-only) ---
+	// --- Public guest surface (no auth) ---
 	if h.Public != nil {
 		pub := v1.Group("/public")
+		pub.Use(middleware.PublicVenue(h.Console.Venues.StatusBySlug))
 		pub.GET("/venues/:slug/menu", h.Public.Menu)
 		pub.GET("/venues/:slug/tables/:code", h.Public.ResolveTable)
 		// Guest "call a waiter" — unauthenticated, so rate-limited per table.
 		pub.POST("/venues/:slug/tables/:code/call-waiter",
 			middleware.RateLimit(deps.Redis, middleware.TableLimiter), h.Public.CallWaiter)
+		// Guest self-ordering and its tracking page.
+		pub.POST("/venues/:slug/tables/:code/orders",
+			middleware.RateLimit(deps.Redis, guestOrderLimiter), h.Public.PlaceOrder)
+		pub.GET("/venues/:slug/orders/:token",
+			middleware.RateLimit(deps.Redis, guestTrackLimiter), h.Public.TrackOrder)
+		if h.Push != nil {
+			pub.POST("/venues/:slug/orders/:token/devices",
+				middleware.RateLimit(deps.Redis, guestDeviceLimiter), h.Push.RegisterGuestDevice)
+		}
+	}
+
+	// Dish images: public and cacheable, they are shown on the guest menu.
+	if h.Uploads != nil {
+		v1.GET("/media/menu/:venue/:image", h.Uploads.ServeMenuImage)
 	}
 
 	// --- Platform super-admin (Tavola staff) ---
@@ -50,6 +65,7 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 	{
 		platform.POST("/auth/login", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Platform.Login)
 		platform.POST("/auth/refresh", h.Platform.Refresh)
+		platform.POST("/auth/set-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Console.SetPassword)
 
 		psec := platform.Group("")
 		psec.Use(middleware.PlatformAuth(cfg, deps.PlatformSessions))
@@ -61,6 +77,7 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 			pg := psec.Group("")
 			pg.Use(middleware.RequirePasswordChanged())
 			{
+				registerConsole(pg, h)
 				pg.POST("/venues", h.Platform.CreateVenue)
 				pg.GET("/venues", h.Platform.ListVenues)
 				pg.PATCH("/venues/:id/status", h.Platform.SetVenueStatus)
@@ -95,7 +112,7 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 	// --- Venue auth (public) ---
 	auth := v1.Group("/auth")
 	{
-		auth.POST("/login", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.Login)
+		auth.POST("/login", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), openVenue(h), h.Auth.Login)
 		auth.POST("/refresh", h.Auth.Refresh)
 		auth.POST("/forgot-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.ForgotPassword)
 		auth.POST("/reset-password", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.Auth.ResetPassword)
@@ -107,7 +124,7 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 		}
 		// Federated sign-in (Google/Apple), wired only when a provider is configured.
 		if h.OAuth != nil {
-			auth.POST("/oauth/signin", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), h.OAuth.SignIn)
+			auth.POST("/oauth/signin", middleware.RateLimit(deps.Redis, middleware.LoginLimiter), openVenue(h), h.OAuth.SignIn)
 		}
 	}
 
@@ -119,7 +136,11 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 		// a path to resolve it.
 		secured.POST("/auth/logout", h.Auth.Logout)
 		secured.GET("/auth/me", h.Auth.Me)
-		secured.POST("/auth/change-password", h.Auth.ChangePassword)
+		secured.POST("/auth/change-password", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Auth.ChangePassword)
+		// Someone who joined through Google or Apple has no temporary password to
+		// change, so they need these two to get past the requirement.
+		secured.GET("/account/profile", h.Account.Profile)
+		secured.POST("/account/password-setup", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Account.SendPasswordSetup)
 
 		// Everything else requires the temporary password to be changed first.
 		gated := secured.Group("")
@@ -130,8 +151,8 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.GET("/auth/mfa", h.MFA.Status)
 				gated.POST("/auth/mfa/setup", h.MFA.Setup)
 				gated.POST("/auth/mfa/confirm", h.MFA.Confirm)
-				gated.DELETE("/auth/mfa", h.MFA.Disable)
-				gated.POST("/auth/mfa/recovery-codes", h.MFA.RegenerateRecoveryCodes)
+				gated.DELETE("/auth/mfa", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.MFA.Disable)
+				gated.POST("/auth/mfa/recovery-codes", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.MFA.RegenerateRecoveryCodes)
 			}
 			// Email verification request (consumption is public, above).
 			if h.Verification != nil {
@@ -144,13 +165,23 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.DELETE("/auth/oauth/identities/:provider", h.OAuth.UnlinkIdentity)
 			}
 
+			registerVenueAudits(gated, h)
 			gated.GET("/me/notifications", h.Notifications.Feed)
 			gated.POST("/me/notifications/:id/read", h.Notifications.MarkRead)
+			gated.POST("/me/notifications/read", h.Notifications.MarkManyRead)
+			// Phones that receive the caller's push notifications.
+			if h.Push != nil {
+				gated.POST("/me/devices", h.Push.RegisterDevice)
+				gated.DELETE("/me/devices", h.Push.RemoveDevice)
+			}
 
 			gated.GET("/account/sessions", h.Account.ListSessions)
 			gated.DELETE("/account/sessions", h.Account.RevokeOtherSessions)
 			gated.DELETE("/account/sessions/:id", h.Account.RevokeSession)
-			gated.DELETE("/account", h.Account.DeleteAccount)
+			gated.PATCH("/account/profile", h.Account.UpdateProfile)
+			gated.POST("/account/email", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Account.ChangeEmail)
+			gated.DELETE("/account/email", h.Account.CancelEmailChange)
+			gated.DELETE("/account", middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Account.DeleteAccount)
 
 			// Owner-facing subscription: view the plan + entitlements, and toggle
 			// features the plan entitles the venue to.
@@ -158,14 +189,55 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.GET("/subscription", middleware.RequirePermission(domain.PermVenueView), h.Subscription.MySubscription)
 				gated.POST("/subscription/toggle", middleware.RequirePermission(domain.PermVenueManageModules), h.Subscription.ToggleFeature)
 			}
+			// Choosing and paying for a plan. Anyone who can open the page may
+			// compare plans; only holders of subscription.manage may pay.
+			if h.Billing != nil {
+				pay := middleware.RequirePermission(domain.PermSubscriptionManage)
+				gated.GET("/subscription/plans", middleware.RequirePermission(domain.PermVenueView), h.Billing.Plans)
+				gated.GET("/subscription/quote", pay, h.Billing.Quote)
+				gated.POST("/subscription/checkout", pay, middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Billing.Checkout)
+				gated.GET("/subscription/payments", pay, h.Billing.Payments)
+				gated.POST("/subscription/payments/:id/confirm", pay, middleware.RateLimit(deps.Redis, sensitiveLimiter), h.Billing.Confirm)
+				gated.PUT("/subscription/scheduled-change", pay, h.Billing.Schedule)
+				gated.DELETE("/subscription/scheduled-change", pay, h.Billing.CancelScheduled)
+			}
 
 			gated.GET("/roles", middleware.RequirePermission(domain.PermRolesView), h.Role.List)
 			gated.POST("/roles", middleware.RequirePermission(domain.PermRolesManage), h.Role.Create)
 
 			gated.GET("/users", middleware.RequirePermission(domain.PermUsersView), h.Users.ListStaff)
+			gated.GET("/users/:id", middleware.RequirePermission(domain.PermUsersView), h.Users.GetStaff)
+			gated.PATCH("/users/:id", middleware.RequirePermission(domain.PermUsersManage), h.Users.UpdateStaff)
+			gated.POST("/users/:id/restore", middleware.RequirePermission(domain.PermUsersManage), h.Users.Restore)
+			gated.POST("/users/:id/logout", middleware.RequirePermission(domain.PermUsersManage), h.Users.ForceLogout)
+			gated.POST("/users/:id/resend-invite", middleware.RequirePermission(domain.PermUsersManage),
+				middleware.RateLimit(deps.Redis, inviteLimiter), h.Users.ResendInvite)
 			gated.POST("/users", middleware.RequirePermission(domain.PermUsersManage), h.Users.CreateStaff)
 			gated.PATCH("/users/:id/status", middleware.RequirePermission(domain.PermUsersManage), h.Users.SetStatus)
 			gated.DELETE("/users/:id", middleware.RequirePermission(domain.PermUsersManage), h.Users.Remove)
+
+			// Shifts: everyone reads their own; the roster is gated on the plan (402)
+			// before the permission check. Edits are also refused while it is off.
+			if h.Shifts != nil {
+				gated.GET("/me/shifts", h.Shifts.Mine)
+
+				view := middleware.RequirePermission(domain.PermShiftsView)
+				manage := middleware.RequirePermission(domain.PermShiftsManage)
+				sh := gated.Group("/shifts")
+				sh.Use(middleware.RequireFeature(deps.Entitlements, domain.FeatureShifts))
+				sh.GET("/roster", view, h.Shifts.Roster)
+				sh.GET("/attendance", view, h.Shifts.Attendance)
+				sh.GET("/people/:id", view, h.Shifts.Person)
+				sh.PUT("/settings", manage, h.Shifts.SaveSettings)
+				sh.POST("/templates", manage, h.Shifts.CreateTemplate)
+				sh.PUT("/templates/:id", manage, h.Shifts.UpdateTemplate)
+				sh.DELETE("/templates/:id", manage, h.Shifts.DeleteTemplate)
+				sh.POST("/assignments", manage, h.Shifts.Assign)
+				sh.DELETE("/assignments/:id", manage, h.Shifts.Unassign)
+				sh.DELETE("/assignments/:id/exception", manage, h.Shifts.ClearException)
+				sh.PUT("/exceptions", manage, h.Shifts.SetException)
+				sh.POST("/copy-week", manage, h.Shifts.CopyWeek)
+			}
 
 			// Stations.
 			if h.Stations != nil {
@@ -173,6 +245,8 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/stations", middleware.RequirePermission(domain.PermStationsManage), h.Stations.Create)
 				gated.PUT("/stations/:id", middleware.RequirePermission(domain.PermStationsManage), h.Stations.Update)
 				gated.DELETE("/stations/:id", middleware.RequirePermission(domain.PermStationsManage), h.Stations.Delete)
+				gated.GET("/stations/staff-options", middleware.RequirePermission(domain.PermStationsManage), h.Stations.StaffOptions)
+				gated.PUT("/stations/:id/staff", middleware.RequirePermission(domain.PermStationsManage), h.Stations.SetStaff)
 			}
 			// Menu (categories + items).
 			if h.Menu != nil {
@@ -185,6 +259,20 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.POST("/menu/items", middleware.RequirePermission(domain.PermMenuManage), h.Menu.CreateItem)
 				gated.PUT("/menu/items/:id", middleware.RequirePermission(domain.PermMenuManage), h.Menu.UpdateItem)
 				gated.DELETE("/menu/items/:id", middleware.RequirePermission(domain.PermMenuManage), h.Menu.DeleteItem)
+				gated.PATCH("/menu/items/:id/availability", middleware.RequirePermission(domain.PermMenuManage), h.Menu.SetItemAvailability)
+			}
+			// Image uploads. This path has its own body limit (see middleware.applyBase).
+			if h.Uploads != nil {
+				gated.POST("/uploads/images", middleware.RequirePermission(domain.PermMenuManage),
+					middleware.RateLimit(deps.Redis, uploadLimiter), h.Uploads.UploadImage)
+			}
+			// Starter data: suggested rows for a list that is still empty.
+			if h.Starter != nil {
+				for kind, perm := range domain.StarterPermissions {
+					path := "/starter/" + string(kind)
+					gated.GET(path, middleware.RequirePermission(perm), h.Starter.Suggest(kind))
+					gated.POST(path, middleware.RequirePermission(perm), h.Starter.Fill(kind))
+				}
 			}
 			// Tables / rooms.
 			if h.Tables != nil {
@@ -201,9 +289,12 @@ func SetupRoutes(router *gin.Engine, h *Handlers, cfg *config.Config, deps middl
 				gated.GET("/orders", middleware.RequirePermission(domain.PermOrdersView), h.Orders.List)
 				gated.GET("/orders/:id", middleware.RequirePermission(domain.PermOrdersView), h.Orders.Get)
 				gated.POST("/orders/:id/cancel", middleware.RequirePermission(domain.PermOrdersCancel), h.Orders.Cancel)
+				gated.POST("/orders/:id/release", middleware.RequirePermission(domain.PermOrdersCreate), h.Orders.Release)
 				gated.GET("/tickets", middleware.RequirePermission(domain.PermOrdersView), h.Orders.ListTickets)
 				gated.PATCH("/tickets/:id/status", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetTicketStatus)
 				gated.PATCH("/tickets/:id/serve-timing", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetServeTiming)
+				gated.PATCH("/tickets/:id/station", middleware.RequirePermission(domain.PermStationsManage), h.Orders.SetTicketStation)
+				gated.GET("/me/board", middleware.RequirePermission(domain.PermStationsView), h.Orders.Board)
 				gated.GET("/me/waiter-availability", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.GetWaiterAvailability)
 				gated.PUT("/me/waiter-availability", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.SetWaiterAvailability)
 				gated.GET("/me/tickets", middleware.RequirePermission(domain.PermOrdersUpdate), h.Orders.MyTickets)

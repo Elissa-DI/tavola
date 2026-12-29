@@ -31,6 +31,9 @@ type TableInput struct {
 	Kind  domain.TableKind
 	Zone  string
 	Seats int
+	// Active is false for a space taken off the floor (its QR stops working).
+	// Nil keeps the current value, or active on create.
+	Active *bool
 }
 
 func (in *TableInput) normalize() error {
@@ -64,7 +67,7 @@ func (s *TableService) Create(ctx context.Context, venueID uuid.UUID, in TableIn
 	t := &domain.Table{
 		BaseEntity: domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
 		VenueID:    venueID, Label: in.Label, Kind: in.Kind, Zone: in.Zone, Seats: in.Seats,
-		PublicCode: code, State: domain.TableAvailable, Active: true,
+		PublicCode: code, State: domain.TableAvailable, Active: in.Active == nil || *in.Active,
 	}
 	if err := s.tables.Create(ctx, t); err != nil {
 		return nil, err
@@ -92,6 +95,9 @@ func (s *TableService) Update(ctx context.Context, venueID, id uuid.UUID, in Tab
 		return nil, err
 	}
 	t.Label, t.Kind, t.Zone, t.Seats = in.Label, in.Kind, in.Zone, in.Seats
+	if in.Active != nil {
+		t.Active = *in.Active
+	}
 	if err := s.tables.Update(ctx, t); err != nil {
 		return nil, err
 	}

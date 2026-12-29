@@ -13,16 +13,23 @@ type Handlers struct {
 	Platform      *PlatformHandler
 	Role          *RoleHandler
 	Users         *UserHandler
+	Shifts        *ShiftHandler
 	Account       *AccountHandler
 	Notifications *NotificationHandler
+	Push          *PushHandler
 	Stations      *StationHandler
 	Menu          *MenuHandler
 	Tables        *TableHandler
+	Uploads       *UploadHandler
+	Starter       *StarterHandler
 	Public        *PublicHandler
 	Orders        *OrderHandler
 	Invoices      *InvoiceHandler
 	Loyalty       *LoyaltyHandler
 	Plan          *PlanHandler
 	Subscription  *SubscriptionHandler
+	Billing       *BillingHandler
+	Console       *PlatformConsoleHandler
+	Audits        *AuditHandler
 	WS            *WSHandler
 }

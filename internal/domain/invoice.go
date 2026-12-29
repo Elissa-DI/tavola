@@ -54,6 +54,8 @@ type Invoice struct {
 	// Populated on reads.
 	Items    []InvoiceItem `json:"items,omitempty"`
 	Payments []Payment     `json:"payments,omitempty"`
+	// PaymentMethods is filled on lists: every method that has paid towards it.
+	PaymentMethods []PaymentMethod `json:"payment_methods,omitempty"`
 }
 
 // ComputeTotal sets TotalCents from the component amounts. Total never goes

@@ -36,6 +36,39 @@ type Config struct {
 	MFA      MFAConfig
 	OAuth    OAuthConfig
 	Payment  PaymentConfig
+	Storage  StorageConfig
+	Orders   OrdersConfig
+	Push     PushConfig
+}
+
+// PushConfig configures push notifications to phones through the Expo service.
+type PushConfig struct {
+	Enabled     bool
+	URL         string // where notifications are sent; only tests need another one
+	AccessToken string // optional, see "Additional security" in the Expo docs
+}
+
+// OrdersConfig tunes the order workflow.
+type OrdersConfig struct {
+	// AutoServeAfter closes a delivery this long after it was given to a waiter
+	// who did not tap "served". Zero leaves it open until somebody does.
+	AutoServeAfter time.Duration
+}
+
+// StorageConfig points at an S3-compatible object store (MinIO locally) that
+// holds uploaded images. Leave Endpoint empty to run without uploads.
+type StorageConfig struct {
+	Endpoint  string // host:port, no scheme
+	AccessKey string
+	SecretKey string
+	Bucket    string
+	UseSSL    bool
+	PublicURL string // absolute base for image links; empty = same-origin paths
+}
+
+// Enabled reports whether object storage is configured.
+func (s StorageConfig) Enabled() bool {
+	return s.Endpoint != "" && s.AccessKey != "" && s.SecretKey != "" && s.Bucket != ""
 }
 
 // PaymentConfig configures payment collection. The manual provider (cash, card
@@ -48,6 +81,15 @@ type PaymentConfig struct {
 	GatewayName          string // e.g. "stripe"; the name the gateway resolves by
 	GatewayAPIKey        string
 	GatewayWebhookSecret string
+	// SubscriptionProvider charges venues for their plan. "simulated" moves no
+	// money and only works in development, unless AllowSimulated is set.
+	SubscriptionProvider string
+	AllowSimulated       bool
+}
+
+// SimulatedAllowed reports whether test payments may activate a plan.
+func (c *Config) SimulatedAllowed() bool {
+	return c.App.Env == EnvDevelopment || c.Payment.AllowSimulated
 }
 
 // GatewayEnabled reports whether an online gateway is configured.
@@ -308,6 +350,24 @@ func Load() (*Config, error) {
 			GatewayName:          getEnv("PAYMENT_GATEWAY_NAME", "gateway"),
 			GatewayAPIKey:        getEnv("PAYMENT_GATEWAY_API_KEY", ""),
 			GatewayWebhookSecret: getEnv("PAYMENT_GATEWAY_WEBHOOK_SECRET", ""),
+			SubscriptionProvider: getEnv("SUBSCRIPTION_PAYMENT_PROVIDER", "simulated"),
+			AllowSimulated:       getEnvBool("PAYMENT_ALLOW_SIMULATED", false),
+		},
+		Orders: OrdersConfig{
+			AutoServeAfter: getEnvDuration("ORDER_AUTO_SERVE_AFTER", 10*time.Minute),
+		},
+		Push: PushConfig{
+			Enabled:     getEnvBool("PUSH_ENABLED", false),
+			URL:         getEnv("PUSH_URL", "https://exp.host/--/api/v2/push/send"),
+			AccessToken: getEnv("EXPO_ACCESS_TOKEN", ""),
+		},
+		Storage: StorageConfig{
+			Endpoint:  getEnv("STORAGE_ENDPOINT", ""),
+			AccessKey: getEnv("STORAGE_ACCESS_KEY", ""),
+			SecretKey: getEnv("STORAGE_SECRET_KEY", ""),
+			Bucket:    getEnv("STORAGE_BUCKET", "tavola"),
+			UseSSL:    getEnvBool("STORAGE_USE_SSL", false),
+			PublicURL: strings.TrimRight(getEnv("STORAGE_PUBLIC_URL", ""), "/"),
 		},
 	}
 
@@ -328,6 +388,9 @@ func (c *Config) validate() error {
 		}
 		if c.DB.Enabled && c.DB.SSLMode == "disable" {
 			return fmt.Errorf("config: DB_SSLMODE must be require/verify-full in production")
+		}
+		if c.Push.Enabled && !strings.HasPrefix(c.Push.URL, "https://") {
+			return fmt.Errorf("config: PUSH_URL must use https in production")
 		}
 		for _, o := range c.CORS.AllowedOrigins {
 			if o == "*" {

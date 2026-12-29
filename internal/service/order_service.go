@@ -2,50 +2,70 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 
 	"github.com/Elissa-DI/tavola/internal/domain"
 	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository"
+	"github.com/Elissa-DI/tavola/pkg/secret"
 )
 
 // OrderService is the orders engine: it places orders (snapshotting menu facts),
-// fans each order out into per-station tickets, drives the ticket state machine,
-// dispatches ready tickets to available waiters, and keeps order status and the
-// dine-in table state in step.
+// routes each line to a station, drives the ticket state machine, dispatches
+// ready tickets to waiters, and keeps order and table state in step.
+//
+//   - order_service.go   placing, reading and changing orders
+//   - order_dispatch.go  what follows from a change: status, waiters, tables
+//   - order_notify.go    who is told, and the live event
 type OrderService struct {
 	orders   repository.OrderRepository
 	menu     repository.MenuRepository
 	tables   repository.TableRepository
+	stations repository.StationRepository
 	waiters  repository.WaiterRepository
 	calls    repository.WaiterCallRepository
 	notifier notification.Notifier
+	events   VenueEvents
+	guests   GuestNotifier
 	tx       repository.Tx
 }
 
-// NewOrderService constructs an OrderService.
+// NewOrderService constructs an OrderService. events may be nil.
 func NewOrderService(
 	orders repository.OrderRepository,
 	menu repository.MenuRepository,
 	tables repository.TableRepository,
+	stations repository.StationRepository,
 	waiters repository.WaiterRepository,
 	calls repository.WaiterCallRepository,
 	notifier notification.Notifier,
+	events VenueEvents,
 	tx repository.Tx,
 ) *OrderService {
-	return &OrderService{orders: orders, menu: menu, tables: tables, waiters: waiters, calls: calls, notifier: notifier, tx: tx}
+	return &OrderService{orders: orders, menu: menu, tables: tables, stations: stations, waiters: waiters,
+		calls: calls, notifier: notifier, events: events, tx: tx}
 }
 
-// dispatchNote pairs an alerted waiter with the ticket, for post-commit notify.
-type dispatchNote struct {
-	waiterID uuid.UUID
-	ticket   domain.Ticket
+// SetGuestNotifier wires news for guests who follow their order on a phone.
+// Optional: without it guests only have the tracking page. Called once at startup.
+func (s *OrderService) SetGuestNotifier(g GuestNotifier) { s.guests = g }
+
+// OrderActor is the signed-in person changing an order.
+type OrderActor struct {
+	UserID uuid.UUID
+	Can    func(permission string) bool
 }
+
+// manages reports whether the actor runs the floor and may act on any station.
+func (a OrderActor) manages() bool { return a.Can(domain.PermStationsManage) }
+
+// serves reports whether the actor takes and delivers orders.
+func (a OrderActor) serves() bool { return a.Can(domain.PermOrdersCreate) }
 
 // OrderLineInput is one requested line of a new order.
 type OrderLineInput struct {
@@ -58,18 +78,22 @@ type OrderLineInput struct {
 
 // CreateOrderInput is a request to place an order.
 type CreateOrderInput struct {
-	Type       domain.OrderType
-	TableID    *uuid.UUID
-	GuestName  string
-	GuestPhone string
-	Notes      string
-	Lines      []OrderLineInput
-	CreatedBy  *uuid.UUID
+	Type         domain.OrderType
+	TableID      *uuid.UUID
+	GuestName    string
+	GuestPhone   string
+	Notes        string
+	DrinksTiming domain.ServeTiming // empty means serve drinks when ready
+	Lines        []OrderLineInput
+	CreatedBy    *uuid.UUID // nil when the guest placed it
+	Source       domain.OrderSource
+	ClientKey    string // optional; a repeated key returns the first order
+	PayFirst     bool   // keep it from the stations until it is paid
 }
 
-// Create places an order: it validates and snapshots each line against the live
-// menu, computes totals, fans the lines out into one ticket per station, and
-// (for dine-in) marks the table as ordering — all atomically.
+// Create places an order: it snapshots each line from the live menu, computes
+// totals, splits the lines into one ticket per station and marks a dine-in table
+// as ordering, all atomically. Then it tells the staff of each station.
 func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateOrderInput) (*domain.Order, error) {
 	if !domain.ValidOrderType(in.Type) {
 		return nil, fmt.Errorf("%w: invalid order type %q", domain.ErrInvalidInput, in.Type)
@@ -77,86 +101,117 @@ func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateO
 	if len(in.Lines) == 0 {
 		return nil, fmt.Errorf("%w: an order needs at least one item", domain.ErrInvalidInput)
 	}
+	if in.DrinksTiming == "" {
+		in.DrinksTiming = domain.ServeImmediate
+	}
+	if !domain.ValidServeTiming(in.DrinksTiming) {
+		return nil, fmt.Errorf("%w: invalid drinks timing %q", domain.ErrInvalidInput, in.DrinksTiming)
+	}
+	if in.Source == "" {
+		in.Source = domain.SourceStaff
+	}
+	phone, err := cleanPhone(in.GuestPhone)
+	if err != nil {
+		return nil, err
+	}
+	if in.Type != domain.OrderDineIn {
+		in.TableID = nil // only dine-in orders carry a table
+	}
+	if in.ClientKey != "" {
+		if prev, err := s.replay(ctx, venueID, in); prev != nil || err != nil {
+			return prev, err
+		}
+	}
 
 	// Dine-in requires a real, active table in this venue.
-	var table *domain.Table
 	if in.Type == domain.OrderDineIn {
 		if in.TableID == nil {
 			return nil, fmt.Errorf("%w: dine-in orders require a table", domain.ErrInvalidInput)
 		}
 		t, err := s.tables.GetByID(ctx, venueID, *in.TableID)
-		if err != nil {
+		if err != nil || !t.Active {
 			return nil, fmt.Errorf("%w: table not found in this venue", domain.ErrInvalidInput)
 		}
-		table = t
-	} else {
-		in.TableID = nil // non-dine-in orders never carry a table
 	}
 
 	now := time.Now().UTC()
-	orderID := uuid.New()
 	order := &domain.Order{
-		BaseEntity: domain.BaseEntity{ID: orderID, CreatedAt: now, UpdatedAt: now},
+		BaseEntity: domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
 		VenueID:    venueID, TableID: in.TableID, Type: in.Type, Status: domain.OrderOpen,
-		GuestName: strings.TrimSpace(in.GuestName), GuestPhone: strings.TrimSpace(in.GuestPhone),
-		Notes: strings.TrimSpace(in.Notes), Currency: "USD", CreatedBy: in.CreatedBy, PlacedAt: now,
+		GuestName: strings.TrimSpace(in.GuestName), GuestPhone: phone,
+		Notes: strings.TrimSpace(in.Notes), CreatedBy: in.CreatedBy, PlacedAt: now,
+		Source: in.Source, DrinksTiming: in.DrinksTiming, ClientKey: in.ClientKey, PayFirst: in.PayFirst,
 	}
-
-	// Build snapshotted line items grouped by station.
-	type stationGroup struct {
-		stationID *uuid.UUID
-		items     []*domain.OrderItem
-		maxPrep   int
-	}
-	groups := map[string]*stationGroup{}
-	var subtotal int64
-	for _, line := range in.Lines {
-		oi, prep, err := s.snapshotLine(ctx, venueID, orderID, line)
+	if in.Source == domain.SourceGuest {
+		token, err := secret.Token(24)
 		if err != nil {
 			return nil, err
 		}
-		subtotal += oi.LineTotalCents
-		key := "none"
-		if oi.StationID != nil {
-			key = oi.StationID.String()
-		}
-		g := groups[key]
-		if g == nil {
-			g = &stationGroup{stationID: oi.StationID}
-			groups[key] = g
-		}
-		g.items = append(g.items, oi)
-		if prep > g.maxPrep {
-			g.maxPrep = prep
-		}
+		order.PublicToken = token
 	}
-	order.SubtotalCents = subtotal
 
-	// One ticket per station group; order ETA (remote) is the longest prep.
-	maxPrep := 0
+	router, err := s.newRouter(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	var items []*domain.OrderItem
 	var tickets []*domain.Ticket
-	for _, g := range groups {
-		tid := uuid.New()
-		tk := &domain.Ticket{
-			BaseEntity: domain.BaseEntity{ID: tid, CreatedAt: now, UpdatedAt: now},
-			VenueID:    venueID, OrderID: orderID, StationID: g.stationID,
-			Status: domain.TicketQueued, ServeTiming: domain.ServeImmediate,
-			EstPrepMinutes: g.maxPrep, QueuedAt: now,
+	byStation := map[uuid.UUID]*domain.Ticket{} // uuid.Nil holds unrouted lines
+	maxPrep := 0
+	var refused []LineProblem
+	for i, line := range in.Lines {
+		oi, dish, err := s.snapshotLine(ctx, venueID, order.ID, line, in.Source == domain.SourceGuest)
+		var problem *LineProblem
+		if errors.As(err, &problem) {
+			problem.Index = i
+			refused = append(refused, *problem)
+			continue
 		}
-		for _, oi := range g.items {
-			oi.TicketID = &tid
+		if err != nil {
+			return nil, err
 		}
-		tickets = append(tickets, tk)
-		if g.maxPrep > maxPrep {
-			maxPrep = g.maxPrep
+		if order.Currency == "" {
+			order.Currency = dish.Currency
 		}
+		order.SubtotalCents += oi.LineTotalCents
+
+		station, err := router.route(ctx, dish)
+		if err != nil {
+			return nil, err
+		}
+		key, kind := uuid.Nil, domain.StationOther
+		oi.StationID = nil
+		if station != nil {
+			key, kind, oi.StationID = station.ID, station.Kind, &station.ID
+		}
+		tk := byStation[key]
+		if tk == nil {
+			tk = &domain.Ticket{
+				BaseEntity: domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
+				VenueID:    venueID, OrderID: order.ID, StationID: oi.StationID,
+				Status: domain.TicketQueued, ServeTiming: domain.ServeTimingFor(kind, in.DrinksTiming),
+				QueuedAt: now,
+			}
+			byStation[key] = tk
+			tickets = append(tickets, tk)
+		}
+		oi.TicketID = &tk.ID
+		tk.EstPrepMinutes = max(tk.EstPrepMinutes, dish.PrepMinutes)
+		maxPrep = max(maxPrep, dish.PrepMinutes)
+		items = append(items, oi)
+	}
+	if len(refused) > 0 {
+		return nil, &RefusedLinesError{Lines: refused}
+	}
+	if order.Currency == "" {
+		order.Currency = "USD"
 	}
 	if in.Type == domain.OrderRemote && maxPrep > 0 {
 		eta := now.Add(time.Duration(maxPrep) * time.Minute)
 		order.ETAAt = &eta
 	}
 
-	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
 		if err := s.orders.CreateOrder(ctx, order); err != nil {
 			return err
 		}
@@ -165,76 +220,173 @@ func (s *OrderService) Create(ctx context.Context, venueID uuid.UUID, in CreateO
 				return err
 			}
 		}
-		for _, g := range groups {
-			for _, oi := range g.items {
-				if err := s.orders.CreateOrderItem(ctx, oi); err != nil {
-					return err
-				}
-			}
-		}
-		// Dine-in: mark the table as ordering so the floor reflects the sitting.
-		if table != nil && (table.State == domain.TableAvailable || table.State == domain.TableBooked) {
-			if err := s.tables.SetState(ctx, venueID, table.ID, domain.TableOrdering, nil); err != nil {
+		for _, oi := range items {
+			if err := s.orders.CreateOrderItem(ctx, oi); err != nil {
 				return err
 			}
 		}
+		if order.TableID != nil {
+			return s.orders.OccupyTable(ctx, venueID, *order.TableID)
+		}
 		return nil
 	})
+	if errors.Is(err, domain.ErrConflict) && in.ClientKey != "" {
+		// The same request arrived twice at once and the other one won.
+		if prev, perr := s.replay(ctx, venueID, in); prev != nil || perr != nil {
+			return prev, perr
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	return s.Get(ctx, venueID, orderID)
+	placed, err := s.Get(ctx, venueID, order.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !placed.AwaitingPayment() {
+		s.notifyPlaced(ctx, placed)
+	}
+	s.publish(venueID, eventOrders, order.ID)
+	return placed, nil
+}
+
+// cleanPhone accepts the usual ways to write a phone number and keeps it as typed.
+func cleanPhone(raw string) (string, error) {
+	phone := strings.TrimSpace(raw)
+	if phone == "" {
+		return "", nil
+	}
+	digits := 0
+	for i, r := range phone {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '+' && i == 0, strings.ContainsRune(" -().", r):
+		default:
+			return "", fmt.Errorf("%w: enter a valid phone number, for example +250 788 000 000", domain.ErrInvalidInput)
+		}
+	}
+	if digits < 7 || digits > 15 {
+		return "", fmt.Errorf("%w: enter a valid phone number, for example +250 788 000 000", domain.ErrInvalidInput)
+	}
+	return phone, nil
+}
+
+// replay returns the order already placed with this client key, if any. A key
+// that belongs to another table or person is refused, never disclosed.
+func (s *OrderService) replay(ctx context.Context, venueID uuid.UUID, in CreateOrderInput) (*domain.Order, error) {
+	prev, err := s.orders.GetOrderByClientKey(ctx, venueID, in.ClientKey)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if prev.Source != in.Source || !sameID(prev.CreatedBy, in.CreatedBy) || !sameID(prev.TableID, in.TableID) {
+		return nil, domain.ErrConflict
+	}
+	return s.Get(ctx, venueID, prev.ID)
+}
+
+func sameID(a, b *uuid.UUID) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// stationRouter decides which station prepares a dish. It loads the rest of the
+// menu only when a dish names no usable station.
+type stationRouter struct {
+	menu     repository.MenuRepository
+	venueID  uuid.UUID
+	stations []domain.Station
+	dishes   []domain.MenuItem
+	loaded   bool
+}
+
+func (s *OrderService) newRouter(ctx context.Context, venueID uuid.UUID) (*stationRouter, error) {
+	stations, err := s.stations.ListByVenue(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	return &stationRouter{menu: s.menu, venueID: venueID, stations: stations}, nil
+}
+
+func (r *stationRouter) route(ctx context.Context, dish *domain.MenuItem) (*domain.Station, error) {
+	if st := domain.RouteDish(*dish, nil, r.stations); st != nil {
+		return st, nil
+	}
+	if !r.loaded {
+		dishes, err := r.menu.ListItems(ctx, r.venueID)
+		if err != nil {
+			return nil, err
+		}
+		r.dishes, r.loaded = dishes, true
+	}
+	return domain.RouteDish(*dish, r.dishes, r.stations), nil
 }
 
 // snapshotLine validates one requested line against the live menu and returns a
-// fully snapshotted order item plus its item's prep minutes.
-func (s *OrderService) snapshotLine(ctx context.Context, venueID, orderID uuid.UUID, line OrderLineInput) (*domain.OrderItem, int, error) {
+// fully snapshotted order item plus the dish. Guests only get what their menu
+// page shows: dishes of active categories, with a size picked when there are sizes.
+func (s *OrderService) snapshotLine(ctx context.Context, venueID, orderID uuid.UUID, line OrderLineInput, guest bool) (*domain.OrderItem, *domain.MenuItem, error) {
 	if line.Quantity <= 0 {
-		return nil, 0, fmt.Errorf("%w: quantity must be at least 1", domain.ErrInvalidInput)
+		return nil, nil, fmt.Errorf("%w: quantity must be at least 1", domain.ErrInvalidInput)
 	}
 	item, err := s.menu.GetItem(ctx, venueID, line.MenuItemID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil, unavailable("a dish in this order is no longer on the menu")
+	}
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: menu item not found", domain.ErrInvalidInput)
+		return nil, nil, err
 	}
 	if !item.Available {
-		return nil, 0, fmt.Errorf("%w: %q is not available", domain.ErrInvalidInput, item.Name)
+		return nil, nil, unavailable(fmt.Sprintf("%q is not available", item.Name))
+	}
+
+	if guest {
+		if cat, err := s.menu.GetCategory(ctx, venueID, item.CategoryID); err != nil || !cat.Active {
+			return nil, nil, unavailable(fmt.Sprintf("%q is not available", item.Name))
+		}
 	}
 
 	unit := item.PriceCents
 	variantName := ""
 	var variantID *uuid.UUID
-	if line.VariantID != nil {
+	if line.VariantID != nil || guest {
 		variants, err := s.menu.ListVariants(ctx, item.ID)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
+		}
+		if line.VariantID == nil && len(variants) > 0 {
+			return nil, nil, chooseAgain(fmt.Sprintf("choose an option for %q", item.Name))
 		}
 		matched := false
 		for _, v := range variants {
-			if v.ID == *line.VariantID {
+			if line.VariantID != nil && v.ID == *line.VariantID {
 				unit, variantName, variantID, matched = v.PriceCents, v.Name, &v.ID, true
 				break
 			}
 		}
-		if !matched {
-			return nil, 0, fmt.Errorf("%w: variant does not belong to item %q", domain.ErrInvalidInput, item.Name)
+		if line.VariantID != nil && !matched {
+			return nil, nil, chooseAgain(optionsChanged(item))
 		}
 	}
 
 	// Validate + snapshot modifiers against the item's groups, enforcing bounds.
 	mods, modsTotal, err := s.snapshotModifiers(ctx, item, line.ModifierIDs)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 
-	lineTotal := (unit + modsTotal) * int64(line.Quantity)
+	// Discount modifiers can lower a price, never below zero.
+	lineTotal := max(unit+modsTotal, 0) * int64(line.Quantity)
 	oi := &domain.OrderItem{
 		ID: uuid.New(), OrderID: orderID, VenueID: venueID, MenuItemID: &item.ID,
-		VariantID: variantID, StationID: item.StationID, NameSnapshot: item.Name,
+		VariantID: variantID, NameSnapshot: item.Name,
 		VariantName: variantName, UnitPriceCents: unit, Quantity: line.Quantity,
 		LineTotalCents: lineTotal, Notes: strings.TrimSpace(line.Notes), Modifiers: mods,
 		CreatedAt: time.Now().UTC(),
 	}
-	return oi, item.PrepMinutes, nil
+	return oi, item, nil
 }
 
 // snapshotModifiers resolves chosen modifier ids within the item's groups and
@@ -256,13 +408,18 @@ func (s *OrderService) snapshotModifiers(ctx context.Context, item *domain.MenuI
 		}
 	}
 	perGroup := map[uuid.UUID]int{}
+	picked := map[uuid.UUID]bool{}
 	var out []domain.OrderItemModifier
 	var total int64
 	for _, id := range chosen {
 		info, ok := byID[id]
 		if !ok {
-			return nil, 0, fmt.Errorf("%w: modifier does not belong to item %q", domain.ErrInvalidInput, item.Name)
+			return nil, 0, chooseAgain(optionsChanged(item))
 		}
+		if picked[id] {
+			return nil, 0, chooseAgain(fmt.Sprintf("%q was chosen twice", info.mod.Name))
+		}
+		picked[id] = true
 		perGroup[info.groupID]++
 		total += info.mod.PriceCents
 		out = append(out, domain.OrderItemModifier{ModifierID: info.mod.ID, Name: info.mod.Name, PriceCents: info.mod.PriceCents})
@@ -271,40 +428,38 @@ func (s *OrderService) snapshotModifiers(ctx context.Context, item *domain.MenuI
 	for _, g := range groups {
 		n := perGroup[g.ID]
 		if g.Required && n < 1 {
-			return nil, 0, fmt.Errorf("%w: group %q requires a selection", domain.ErrInvalidInput, g.Name)
+			return nil, 0, chooseAgain(fmt.Sprintf("%q needs a choice from %q", item.Name, g.Name))
 		}
 		if n < g.MinSelect {
-			return nil, 0, fmt.Errorf("%w: group %q needs at least %d", domain.ErrInvalidInput, g.Name, g.MinSelect)
+			return nil, 0, chooseAgain(fmt.Sprintf("%q needs at least %d from %q", item.Name, g.MinSelect, g.Name))
 		}
 		if g.MaxSelect > 0 && n > g.MaxSelect {
-			return nil, 0, fmt.Errorf("%w: group %q allows at most %d", domain.ErrInvalidInput, g.Name, g.MaxSelect)
+			return nil, 0, chooseAgain(fmt.Sprintf("%q takes at most %d from %q", item.Name, g.MaxSelect, g.Name))
 		}
 	}
 	return out, total, nil
 }
 
-// Get returns an order with its items and tickets (each ticket carrying its items).
+// Get returns an order with its tickets, each carrying its lines. Items lists
+// every line, including those of cancelled tickets.
 func (s *OrderService) Get(ctx context.Context, venueID, id uuid.UUID) (*domain.Order, error) {
 	order, err := s.orders.GetOrder(ctx, venueID, id)
 	if err != nil {
 		return nil, err
 	}
-	if order.Items, err = s.orders.ListItemsByOrder(ctx, order.ID); err != nil {
-		return nil, err
-	}
+	return order, s.loadTickets(ctx, order)
+}
+
+func (s *OrderService) loadTickets(ctx context.Context, order *domain.Order) error {
 	tickets, err := s.orders.ListTicketsByOrder(ctx, order.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for i := range tickets {
-		items, err := s.orders.ListItemsByTicket(ctx, tickets[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		tickets[i].Items = items
+	order.Tickets, order.Items = tickets, nil
+	for _, t := range tickets {
+		order.Items = append(order.Items, t.Items...)
 	}
-	order.Tickets = tickets
-	return order, nil
+	return nil
 }
 
 // List returns the venue's orders, optionally filtered.
@@ -312,25 +467,71 @@ func (s *OrderService) List(ctx context.Context, venueID uuid.UUID, f repository
 	return s.orders.ListOrders(ctx, venueID, f)
 }
 
-// ListTickets returns tickets for station boards / dispatch views.
+// ListTickets returns tickets with their lines and order context.
 func (s *OrderService) ListTickets(ctx context.Context, venueID uuid.UUID, f repository.TicketFilter) ([]domain.Ticket, error) {
-	tickets, err := s.orders.ListTickets(ctx, venueID, f)
-	if err != nil {
-		return nil, err
+	return s.orders.ListTickets(ctx, venueID, f)
+}
+
+// MyTickets lists the ready tickets a waiter has to deliver.
+func (s *OrderService) MyTickets(ctx context.Context, venueID, userID uuid.UUID) ([]domain.Ticket, error) {
+	return s.orders.ListTickets(ctx, venueID, repository.TicketFilter{
+		Statuses: []domain.TicketStatus{domain.TicketReady}, WaiterID: &userID,
+	})
+}
+
+// boardReadyFor is how long an undelivered ready ticket stays on boards and is
+// retried by the dispatch job. Anything older was forgotten, not waiting.
+const boardReadyFor = 12 * time.Hour
+
+// Board is what one person sees on the station board.
+type Board struct {
+	Stations []domain.Station `json:"stations"`
+	Tickets  []domain.Ticket  `json:"tickets"`
+	// All is true for managers, who see every station and unrouted tickets.
+	All bool `json:"all"`
+}
+
+// Board returns the live tickets of the stations the actor works. Managers get
+// every active station, plus tickets that still need a station.
+func (s *OrderService) Board(ctx context.Context, venueID uuid.UUID, actor OrderActor) (*Board, error) {
+	since := time.Now().UTC().Add(-boardReadyFor)
+	filter := repository.TicketFilter{
+		Statuses:   []domain.TicketStatus{domain.TicketQueued, domain.TicketPreparing, domain.TicketReady},
+		ReadySince: &since,
 	}
-	for i := range tickets {
-		items, err := s.orders.ListItemsByTicket(ctx, tickets[i].ID)
+	board := &Board{All: actor.manages(), Stations: []domain.Station{}, Tickets: []domain.Ticket{}}
+	if board.All {
+		all, err := s.stations.ListByVenue(ctx, venueID)
 		if err != nil {
 			return nil, err
 		}
-		tickets[i].Items = items
+		for _, st := range all {
+			if st.Active {
+				board.Stations = append(board.Stations, st)
+			}
+		}
+	} else {
+		mine, err := s.stations.ListForWorker(ctx, venueID, actor.UserID)
+		if err != nil || len(mine) == 0 {
+			return board, err
+		}
+		board.Stations = mine
+		for _, st := range mine {
+			filter.StationIDs = append(filter.StationIDs, st.ID)
+		}
 	}
-	return tickets, nil
+	tickets, err := s.orders.ListTickets(ctx, venueID, filter)
+	if err != nil {
+		return nil, err
+	}
+	board.Tickets = tickets
+	return board, nil
 }
 
-// AdvanceTicket moves a ticket through its state machine, stamping timestamps,
-// dispatching to a waiter when it becomes ready, and recomputing order status.
-func (s *OrderService) AdvanceTicket(ctx context.Context, venueID, ticketID uuid.UUID, to domain.TicketStatus) (*domain.Ticket, error) {
+// AdvanceTicket moves a ticket through its state machine. Station staff move
+// tickets of their own stations, whoever serves may mark one served, and
+// managers may do all of it. Repeating a move that already happened is a no-op.
+func (s *OrderService) AdvanceTicket(ctx context.Context, venueID, ticketID uuid.UUID, to domain.TicketStatus, actor OrderActor) (*domain.Ticket, error) {
 	if !domain.ValidTicketStatus(to) {
 		return nil, fmt.Errorf("%w: invalid ticket status %q", domain.ErrInvalidInput, to)
 	}
@@ -338,196 +539,188 @@ func (s *OrderService) AdvanceTicket(ctx context.Context, venueID, ticketID uuid
 	if err != nil {
 		return nil, err
 	}
-	if !domain.CanTransitionTicket(tk.Status, to) {
-		return nil, fmt.Errorf("%w: cannot move ticket from %s to %s", domain.ErrInvalidInput, tk.Status, to)
+	if err := s.mayAdvance(ctx, venueID, tk, to, actor); err != nil {
+		return nil, err
 	}
-	now := time.Now().UTC()
-	tk.Status = to
-	switch to {
-	case domain.TicketPreparing:
-		tk.PreparingAt = &now
-	case domain.TicketReady:
-		tk.ReadyAt = &now
-	case domain.TicketServed:
-		tk.ServedAt = &now
-	case domain.TicketCancelled:
-		tk.CancelledAt = &now
-	}
-
-	var notes []dispatchNote
-	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
-		// A ticket that is ready and wants immediate service dispatches now; a
-		// with_order ticket is held and released when the whole order is ready.
-		if to == domain.TicketReady && tk.ServeTiming == domain.ServeImmediate {
-			if note, err := s.assign(ctx, venueID, tk); err != nil {
-				return err
-			} else if note != nil {
-				notes = append(notes, *note)
-			}
-		}
-		if err := s.orders.UpdateTicket(ctx, tk); err != nil {
-			return err
-		}
-		released, err := s.recomputeOrder(ctx, venueID, tk.OrderID, now)
+	err = s.change(ctx, venueID, tk.OrderID, actor.UserID, func(ctx context.Context, now time.Time, out *outcome) error {
+		tk, err := s.orders.GetTicket(ctx, venueID, ticketID)
 		if err != nil {
 			return err
 		}
-		notes = append(notes, released...)
-		return nil
+		if tk.Status == to {
+			return nil
+		}
+		if !domain.CanTransitionTicket(tk.Status, to) {
+			return fmt.Errorf("%w: cannot move ticket from %s to %s", domain.ErrInvalidInput, tk.Status, to)
+		}
+		if to != domain.TicketCancelled {
+			if err := s.refuseIfUnpaid(ctx, venueID, tk.OrderID); err != nil {
+				return err
+			}
+		}
+		if to == domain.TicketCancelled {
+			if err := s.refuseIfBilled(ctx, venueID, tk.OrderID); err != nil {
+				return err
+			}
+		}
+		was := tk.Status
+		tk.Status = to
+		switch to {
+		case domain.TicketPreparing:
+			tk.PreparingAt = &now
+			out.started = append(out.started, ticketID)
+		case domain.TicketReady:
+			tk.ReadyAt = &now
+			out.ready = append(out.ready, ticketID)
+		case domain.TicketServed:
+			tk.ServedAt = &now
+			if tk.AssignedWaiterID == nil {
+				tk.AssignedWaiterID, tk.AssignedAt = &actor.UserID, &now
+			}
+		case domain.TicketCancelled:
+			tk.CancelledAt = &now
+			out.cancelled = append(out.cancelled, cancelledTicket{id: ticketID, was: was})
+		}
+		out.changed = true
+		return s.orders.UpdateTicket(ctx, tk)
 	})
 	if err != nil {
 		return nil, err
 	}
-	for i := range notes {
-		s.notifyWaiter(ctx, venueID, notes[i].waiterID, &notes[i].ticket)
-	}
-	return s.orders.GetTicket(ctx, venueID, ticketID)
+	return s.ticketWithItems(ctx, venueID, tk.OrderID, ticketID)
 }
 
-// assign picks the lightest-loaded available waiter for a ready ticket and sets
-// it on the ticket struct (not persisted here). Returns a note to notify, or nil
-// when no waiter is available.
-func (s *OrderService) assign(ctx context.Context, venueID uuid.UUID, tk *domain.Ticket) (*dispatchNote, error) {
-	w, err := s.waiters.LeastLoadedAvailable(ctx, venueID)
-	if err != nil {
-		return nil, err
-	}
-	if w == nil {
-		return nil, nil
-	}
-	tk.AssignedWaiterID = w
-	return &dispatchNote{waiterID: *w, ticket: *tk}, nil
-}
-
-// recomputeOrder derives the order's status from its tickets, releases any held
-// (with_order) tickets once the order is ready, and keeps the dine-in table
-// state in step (released to available once the order is done). It returns the
-// dispatch notes for any tickets it released.
-func (s *OrderService) recomputeOrder(ctx context.Context, venueID, orderID uuid.UUID, now time.Time) ([]dispatchNote, error) {
+// refuseIfUnpaid stops work on an order that has to be paid first.
+func (s *OrderService) refuseIfUnpaid(ctx context.Context, venueID, orderID uuid.UUID) error {
 	order, err := s.orders.GetOrder(ctx, venueID, orderID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if order.Status.IsTerminal() {
-		return nil, nil
+	if order.AwaitingPayment() {
+		return fmt.Errorf("%w: this order has to be paid before it is prepared", domain.ErrInvalidInput)
 	}
-	tickets, err := s.orders.ListTicketsByOrder(ctx, orderID)
+	return nil
+}
+
+// Release sends a pay-first order to the stations without waiting for payment:
+// the guest pays at the end after all. Releasing twice changes nothing.
+func (s *OrderService) Release(ctx context.Context, venueID, orderID, actorID uuid.UUID) (*domain.Order, error) {
+	released := false
+	err := s.change(ctx, venueID, orderID, actorID, func(ctx context.Context, now time.Time, out *outcome) error {
+		order, err := s.orders.GetOrder(ctx, venueID, orderID)
+		if err != nil {
+			return err
+		}
+		if !order.AwaitingPayment() {
+			return nil
+		}
+		order.PayFirst, order.ReleasedAt = false, &now
+		released, out.changed = true, true
+		return s.orders.UpdateOrder(ctx, order)
+	})
 	if err != nil {
 		return nil, err
 	}
-	var active, ready, served, started int
-	for _, t := range tickets {
-		if t.Status == domain.TicketCancelled {
-			continue
-		}
-		active++
-		switch t.Status {
-		case domain.TicketReady:
-			ready++
-		case domain.TicketServed:
-			served++
-		case domain.TicketPreparing:
-			started++
-		}
+	order, err := s.Get(ctx, venueID, orderID)
+	if err == nil && released {
+		s.notifyPlaced(ctx, order)
 	}
+	return order, err
+}
 
-	prev := order.Status
-	switch {
-	case active == 0:
-		order.Status = domain.OrderCancelled
-		if order.CancelledAt == nil {
-			order.CancelledAt = &now
+// refuseIfBilled stops a cancellation that would leave the guest's bill charging
+// for food they no longer get. The caller holds the order's lock, and billing
+// takes the same lock, so the two cannot cross.
+func (s *OrderService) refuseIfBilled(ctx context.Context, venueID, orderID uuid.UUID) error {
+	number, err := s.orders.OpenBillNumber(ctx, venueID, orderID)
+	if err != nil {
+		return err
+	}
+	if number != "" {
+		return fmt.Errorf("%w: this order is already on bill %s; void or refund that bill first", domain.ErrInvalidInput, number)
+	}
+	return nil
+}
+
+func (s *OrderService) mayAdvance(ctx context.Context, venueID uuid.UUID, tk *domain.Ticket, to domain.TicketStatus, actor OrderActor) error {
+	switch to {
+	case domain.TicketCancelled:
+		if actor.Can(domain.PermOrdersCancel) {
+			return nil
 		}
-	case served == active:
-		order.Status = domain.OrderServed
-		if order.ServedAt == nil {
-			order.ServedAt = &now
+		return fmt.Errorf("%w: only someone who can cancel orders may cancel a ticket", domain.ErrForbidden)
+	case domain.TicketServed:
+		if actor.manages() || actor.serves() {
+			return nil
 		}
-	case ready+served == active:
-		order.Status = domain.OrderReady
-		if order.ReadyAt == nil {
-			order.ReadyAt = &now
-		}
-	case started > 0 || ready > 0 || served > 0:
-		order.Status = domain.OrderInProgress
+		return fmt.Errorf("%w: a waiter marks tickets as served", domain.ErrForbidden)
 	default:
-		order.Status = domain.OrderOpen
-	}
-
-	if order.Status == prev {
-		return nil, nil
-	}
-	if err := s.orders.UpdateOrder(ctx, order); err != nil {
-		return nil, err
-	}
-	// Release a dine-in table once the order is served/cancelled.
-	if order.TableID != nil && (order.Status == domain.OrderServed || order.Status == domain.OrderCancelled) {
-		_ = s.tables.SetState(ctx, venueID, *order.TableID, domain.TableAvailable, nil)
-	}
-
-	// When the order has just become ready, release any held (with_order)
-	// tickets so drinks go out together with the food.
-	var notes []dispatchNote
-	if order.Status == domain.OrderReady {
-		for i := range tickets {
-			t := tickets[i]
-			if !t.Held() {
-				continue
-			}
-			note, err := s.assign(ctx, venueID, &t)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.orders.UpdateTicket(ctx, &t); err != nil {
-				return nil, err
-			}
-			if note != nil {
-				notes = append(notes, *note)
-			}
+		if actor.manages() {
+			return nil
 		}
-	}
-	return notes, nil
-}
-
-// Cancel cancels an order that has not yet been served, cancelling its live
-// tickets and releasing any dine-in table.
-func (s *OrderService) Cancel(ctx context.Context, venueID, orderID uuid.UUID, reason string) (*domain.Order, error) {
-	order, err := s.orders.GetOrder(ctx, venueID, orderID)
-	if err != nil {
-		return nil, err
-	}
-	if order.Status.IsTerminal() {
-		return nil, fmt.Errorf("%w: order is already %s", domain.ErrInvalidInput, order.Status)
-	}
-	if order.Status == domain.OrderServed {
-		return nil, fmt.Errorf("%w: a served order cannot be cancelled", domain.ErrInvalidInput)
-	}
-	now := time.Now().UTC()
-	tickets, err := s.orders.ListTicketsByOrder(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
-		for i := range tickets {
-			t := tickets[i]
-			if t.Status == domain.TicketServed || t.Status == domain.TicketCancelled {
-				continue
-			}
-			t.Status = domain.TicketCancelled
-			t.CancelledAt = &now
-			if err := s.orders.UpdateTicket(ctx, &t); err != nil {
+		if tk.StationID != nil {
+			mine, err := s.stations.ListForWorker(ctx, venueID, actor.UserID)
+			if err != nil {
 				return err
 			}
+			for _, st := range mine {
+				if st.ID == *tk.StationID {
+					return nil
+				}
+			}
 		}
-		order.Status = domain.OrderCancelled
-		order.CancelledAt = &now
+		return fmt.Errorf("%w: this ticket belongs to a station you do not work at", domain.ErrForbidden)
+	}
+}
+
+// ticketWithItems reads one ticket the way lists do, with its lines.
+func (s *OrderService) ticketWithItems(ctx context.Context, venueID, orderID, ticketID uuid.UUID) (*domain.Ticket, error) {
+	tickets, err := s.orders.ListTicketsByOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range tickets {
+		if tickets[i].ID == ticketID && tickets[i].VenueID == venueID {
+			return &tickets[i], nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+// Cancel cancels everything on an order that has not been served. What was
+// already served stays on the bill, so such an order ends up served, not
+// cancelled.
+func (s *OrderService) Cancel(ctx context.Context, venueID, orderID uuid.UUID, reason string, actor OrderActor) (*domain.Order, error) {
+	err := s.change(ctx, venueID, orderID, actor.UserID, func(ctx context.Context, now time.Time, out *outcome) error {
+		order, err := s.Get(ctx, venueID, orderID)
+		if err != nil {
+			return err
+		}
+		if order.Status.IsTerminal() {
+			return fmt.Errorf("%w: order is already %s", domain.ErrInvalidInput, order.Status)
+		}
+		if order.Status == domain.OrderServed {
+			return fmt.Errorf("%w: a served order cannot be cancelled", domain.ErrInvalidInput)
+		}
+		if err := s.refuseIfBilled(ctx, venueID, orderID); err != nil {
+			return err
+		}
 		order.CancelReason = strings.TrimSpace(reason)
 		if err := s.orders.UpdateOrder(ctx, order); err != nil {
 			return err
 		}
-		if order.TableID != nil {
-			return s.tables.SetState(ctx, venueID, *order.TableID, domain.TableAvailable, nil)
+		for i := range order.Tickets {
+			t := order.Tickets[i]
+			if !t.Undelivered() {
+				continue
+			}
+			out.cancelled = append(out.cancelled, cancelledTicket{id: t.ID, was: t.Status})
+			t.Status, t.CancelledAt = domain.TicketCancelled, &now
+			if err := s.orders.UpdateTicket(ctx, &t); err != nil {
+				return err
+			}
 		}
+		out.changed = true
 		return nil
 	})
 	if err != nil {
@@ -536,11 +729,9 @@ func (s *OrderService) Cancel(ctx context.Context, venueID, orderID uuid.UUID, r
 	return s.Get(ctx, venueID, orderID)
 }
 
-// SetTicketServeTiming sets whether a ticket is served immediately when ready or
-// held to go out with the rest of the order (e.g. drinks with the food). This is
-// the waiter's answer to "drinks now or with your food?". Setting immediate on a
-// ticket that is already ready and held dispatches it right away.
-func (s *OrderService) SetTicketServeTiming(ctx context.Context, venueID, ticketID uuid.UUID, timing domain.ServeTiming) (*domain.Ticket, error) {
+// SetTicketServeTiming changes the answer to "now, or with the food?" after the
+// order was placed. Switching a held ticket to immediate dispatches it at once.
+func (s *OrderService) SetTicketServeTiming(ctx context.Context, venueID, ticketID uuid.UUID, timing domain.ServeTiming, actor OrderActor) (*domain.Ticket, error) {
 	if !domain.ValidServeTiming(timing) {
 		return nil, fmt.Errorf("%w: invalid serve timing %q", domain.ErrInvalidInput, timing)
 	}
@@ -548,36 +739,91 @@ func (s *OrderService) SetTicketServeTiming(ctx context.Context, venueID, ticket
 	if err != nil {
 		return nil, err
 	}
-	if tk.Status == domain.TicketServed || tk.Status == domain.TicketCancelled {
-		return nil, fmt.Errorf("%w: cannot change serve timing of a %s ticket", domain.ErrInvalidInput, tk.Status)
+	if !actor.manages() && !actor.serves() {
+		return nil, fmt.Errorf("%w: whoever takes the order decides when it is served", domain.ErrForbidden)
 	}
-	tk.ServeTiming = timing
-	var note *dispatchNote
-	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
-		// Switching a held, ready ticket to immediate releases it now.
-		if timing == domain.ServeImmediate && tk.Status == domain.TicketReady && tk.AssignedWaiterID == nil {
-			if n, err := s.assign(ctx, venueID, tk); err != nil {
-				return err
-			} else {
-				note = n
-			}
+	err = s.change(ctx, venueID, tk.OrderID, actor.UserID, func(ctx context.Context, _ time.Time, out *outcome) error {
+		tk, err := s.orders.GetTicket(ctx, venueID, ticketID)
+		if err != nil {
+			return err
 		}
+		if !tk.Undelivered() {
+			return fmt.Errorf("%w: cannot change serve timing of a %s ticket", domain.ErrInvalidInput, tk.Status)
+		}
+		if tk.AssignedWaiterID != nil {
+			return fmt.Errorf("%w: a waiter is already bringing this ticket", domain.ErrInvalidInput)
+		}
+		tk.ServeTiming = timing
+		out.changed = true
 		return s.orders.UpdateTicket(ctx, tk)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if note != nil {
-		s.notifyWaiter(ctx, venueID, note.waiterID, &note.ticket)
-	}
-	return s.orders.GetTicket(ctx, venueID, ticketID)
+	return s.ticketWithItems(ctx, venueID, tk.OrderID, ticketID)
 }
 
-// --- waiter dispatch surface ---
+// SetTicketStation sends a ticket to another station: the way out for a ticket
+// no station could be determined for, or one sent to the wrong place.
+func (s *OrderService) SetTicketStation(ctx context.Context, venueID, ticketID, stationID uuid.UUID, actor OrderActor) (*domain.Ticket, error) {
+	tk, err := s.orders.GetTicket(ctx, venueID, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	station, err := s.stations.GetByID(ctx, venueID, stationID)
+	if err != nil {
+		return nil, err
+	}
+	if !station.Active {
+		return nil, fmt.Errorf("%w: %s is not active", domain.ErrInvalidInput, station.Name)
+	}
+	moved := false
+	err = s.change(ctx, venueID, tk.OrderID, actor.UserID, func(ctx context.Context, _ time.Time, out *outcome) error {
+		order, err := s.orders.GetOrder(ctx, venueID, tk.OrderID)
+		if err != nil {
+			return err
+		}
+		tk, err := s.orders.GetTicket(ctx, venueID, ticketID)
+		if err != nil {
+			return err
+		}
+		if tk.StationID != nil && *tk.StationID == stationID {
+			return nil
+		}
+		if tk.Status != domain.TicketQueued {
+			return fmt.Errorf("%w: only a ticket nobody has started can move to another station", domain.ErrInvalidInput)
+		}
+		tk.ServeTiming = domain.ServeTimingFor(station.Kind, order.DrinksTiming)
+		if err := s.orders.UpdateTicket(ctx, tk); err != nil {
+			return err
+		}
+		moved, out.changed = true, true
+		return s.orders.SetTicketStation(ctx, venueID, ticketID, stationID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := s.ticketWithItems(ctx, venueID, tk.OrderID, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	// Its station hears about a pay-first order once it is paid.
+	if moved && s.refuseIfUnpaid(ctx, venueID, tk.OrderID) == nil {
+		s.notifyStations(ctx, venueID, orderPlace(fresh.TableLabel, fresh.OrderType, fresh.GuestName), []domain.Ticket{*fresh})
+	}
+	return fresh, nil
+}
 
-// SetWaiterAvailability toggles a staff member on/off shift for dispatch.
+// --- shift ---
+
+// SetWaiterAvailability puts a staff member on or off shift, then hands waiting
+// tickets to them or theirs to somebody else.
 func (s *OrderService) SetWaiterAvailability(ctx context.Context, venueID, userID uuid.UUID, available bool) error {
-	return s.waiters.SetAvailability(ctx, venueID, userID, available)
+	if err := s.waiters.SetAvailability(ctx, venueID, userID, available); err != nil {
+		return err
+	}
+	s.AvailabilityChanged(ctx, venueID)
+	return nil
 }
 
 // WaiterAvailability reports whether a staff member is on shift for dispatch.
@@ -586,7 +832,7 @@ func (s *OrderService) WaiterAvailability(ctx context.Context, venueID, userID u
 	return s.waiters.GetAvailability(ctx, venueID, userID)
 }
 
-// --- call a waiter ---
+// --- calls ---
 
 // ListCalls returns the venue's waiter calls (active-only unless all is true).
 func (s *OrderService) ListCalls(ctx context.Context, venueID uuid.UUID, all bool) ([]domain.WaiterCall, error) {
@@ -598,47 +844,55 @@ func (s *OrderService) MyCalls(ctx context.Context, venueID, userID uuid.UUID) (
 	return s.calls.ListForWaiter(ctx, venueID, userID)
 }
 
-// AcknowledgeCall marks a call as acknowledged (a waiter is on the way).
+// AcknowledgeCall marks a pending call as being handled.
 func (s *OrderService) AcknowledgeCall(ctx context.Context, venueID, id uuid.UUID) (*domain.WaiterCall, error) {
-	if err := s.calls.SetStatus(ctx, venueID, id, domain.CallAcknowledged, time.Now().UTC()); err != nil {
-		return nil, err
-	}
-	return s.calls.GetByID(ctx, venueID, id)
+	return s.setCallStatus(ctx, venueID, id, domain.CallAcknowledged)
 }
 
 // ResolveCall closes a call once the guest has been attended to.
 func (s *OrderService) ResolveCall(ctx context.Context, venueID, id uuid.UUID) (*domain.WaiterCall, error) {
-	if err := s.calls.SetStatus(ctx, venueID, id, domain.CallResolved, time.Now().UTC()); err != nil {
+	return s.setCallStatus(ctx, venueID, id, domain.CallResolved)
+}
+
+func (s *OrderService) setCallStatus(ctx context.Context, venueID, id uuid.UUID, to domain.WaiterCallStatus) (*domain.WaiterCall, error) {
+	call, err := s.calls.GetByID(ctx, venueID, id)
+	if err != nil {
 		return nil, err
 	}
+	// Repeats and late taps change nothing; a resolved call never reopens.
+	if call.Status == to || call.Status == domain.CallResolved {
+		return call, nil
+	}
+	if err := s.calls.SetStatus(ctx, venueID, id, to, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	s.publish(venueID, eventCalls, uuid.Nil)
 	return s.calls.GetByID(ctx, venueID, id)
 }
 
-// MyTickets lists tickets currently assigned to a waiter that await delivery.
-func (s *OrderService) MyTickets(ctx context.Context, venueID, userID uuid.UUID) ([]domain.Ticket, error) {
-	return s.ListTickets(ctx, venueID, repository.TicketFilter{Status: domain.TicketReady, WaiterID: &userID})
-}
-
-func (s *OrderService) notifyWaiter(ctx context.Context, venueID, waiterID uuid.UUID, tk *domain.Ticket) {
-	if s.notifier == nil {
-		return
+// RaiseCall records a guest's call from a table and sends a waiter. It reports
+// whether one was on shift to be told; if not, managers are told instead.
+func (s *OrderService) RaiseCall(ctx context.Context, venueID uuid.UUID, table *domain.Table, note string) (bool, error) {
+	call := &domain.WaiterCall{
+		ID: uuid.New(), VenueID: venueID, TableID: &table.ID, TableLabel: table.Label,
+		Note: strings.TrimSpace(note), Status: domain.CallPending, CreatedAt: time.Now().UTC(),
 	}
-	vid := venueID
-	uid := waiterID
-	body := "An order is ready for delivery."
-	// Link the staff web app straight to the order. Recipient is a waiter
-	// (staff), so no mobile deep link — the mobile app is client-facing.
-	webLink := "/orders/" + tk.OrderID.String()
-	if err := s.notifier.Notify(ctx, notification.Request{
-		VenueID:  &vid,
-		UserID:   &uid,
-		Channels: []domain.NotificationChannel{domain.ChannelInApp},
-		Subject:  "Order ready for delivery",
-		Body:     body,
-		Template: "ticket_ready",
-		WebLink:  &webLink,
-		Metadata: map[string]any{"ticket_id": tk.ID.String(), "order_id": tk.OrderID.String()},
-	}); err != nil {
-		log.Warn().Err(err).Str("waiter", waiterID.String()).Msg("waiter dispatch notification failed")
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		w, err := s.waiters.PickWaiter(ctx, venueID, nil, nil, call.CreatedAt)
+		if err != nil {
+			return err
+		}
+		call.WaiterID = w
+		return s.calls.Create(ctx, call)
+	})
+	if err != nil {
+		return false, err
 	}
+	if call.WaiterID != nil {
+		s.notifyCall(ctx, call)
+	} else {
+		s.notifyCallWaiting(ctx, call)
+	}
+	s.publish(venueID, eventCalls, uuid.Nil)
+	return call.WaiterID != nil, nil
 }

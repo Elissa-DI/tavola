@@ -3,7 +3,9 @@ package email
 import (
 	"fmt"
 	"html"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,17 +26,36 @@ type Brand struct {
 // Callers compose the body from the small helpers (Heading, Paragraph, Button,
 // Muted) and pass the result to Render. CSS is inlined and the layout is
 // table-based for broad email-client compatibility.
-type Builder struct{ brand Brand }
+type Builder struct{ current atomic.Pointer[Brand] }
 
 // NewBuilder constructs a Builder, applying sensible defaults.
 func NewBuilder(b Brand) *Builder {
-	if b.Name == "" {
-		b.Name = "App"
+	builder := &Builder{}
+	builder.store(b)
+	return builder
+}
+
+// SetBrand replaces the brand used by every later message. It is safe to call
+// while messages are being built. A website that is not an http(s) address is
+// dropped, because it becomes a link.
+func (b *Builder) SetBrand(brand Brand) {
+	if u, err := url.Parse(brand.Website); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		brand.Website = ""
 	}
-	if b.AccentColor == "" {
-		b.AccentColor = "#0f2a43"
+	b.store(brand)
+}
+
+// Brand returns the brand in use.
+func (b *Builder) Brand() Brand { return *b.current.Load() }
+
+func (b *Builder) store(brand Brand) {
+	if brand.Name == "" {
+		brand.Name = "App"
 	}
-	return &Builder{brand: b}
+	if brand.AccentColor == "" {
+		brand.AccentColor = "#0f2a43"
+	}
+	b.current.Store(&brand)
 }
 
 // Heading returns a styled section heading for use inside a body.
@@ -62,6 +83,7 @@ func (b *Builder) Muted(text string) string {
 // the body should be rendered as buttons via this helper rather than inline
 // anchors, so the primary action is obvious.
 func (b *Builder) Button(label, url string) string {
+	accent := b.Brand().AccentColor
 	return fmt.Sprintf(`
 <table role="presentation" cellspacing="0" cellpadding="0" style="margin:8px 0 20px;">
   <tr>
@@ -71,32 +93,33 @@ func (b *Builder) Button(label, url string) string {
                 color:#ffffff;text-decoration:none;border-radius:8px;background:%s;">%s</a>
     </td>
   </tr>
-</table>`, b.brand.AccentColor, html.EscapeString(url), b.brand.AccentColor, html.EscapeString(label))
+</table>`, accent, html.EscapeString(url), accent, html.EscapeString(label))
 }
 
 // Render wraps composed body HTML in the full branded layout and returns a
 // complete HTML document ready to send as the email body.
 func (b *Builder) Render(innerHTML string) string {
-	accent := b.brand.AccentColor
+	brand := b.Brand()
+	accent := brand.AccentColor
 	year := time.Now().Year()
 
 	var footer strings.Builder
 	footer.WriteString(`<p style="margin:0 0 6px;font-size:13px;color:#9ca3af;">`)
-	footer.WriteString(html.EscapeString(b.brand.Name))
-	if b.brand.Location != "" {
-		footer.WriteString(" &middot; " + html.EscapeString(b.brand.Location))
+	footer.WriteString(html.EscapeString(brand.Name))
+	if brand.Location != "" {
+		footer.WriteString(" &middot; " + html.EscapeString(brand.Location))
 	}
 	footer.WriteString(`</p>`)
 	var contacts []string
-	if b.brand.SupportEmail != "" {
+	if brand.SupportEmail != "" {
 		contacts = append(contacts, fmt.Sprintf(
 			`<a href="mailto:%s" style="color:#6b7280;text-decoration:underline;">%s</a>`,
-			html.EscapeString(b.brand.SupportEmail), html.EscapeString(b.brand.SupportEmail)))
+			html.EscapeString(brand.SupportEmail), html.EscapeString(brand.SupportEmail)))
 	}
-	if b.brand.Website != "" {
+	if brand.Website != "" {
 		contacts = append(contacts, fmt.Sprintf(
 			`<a href="%s" style="color:#6b7280;text-decoration:underline;">%s</a>`,
-			html.EscapeString(b.brand.Website), html.EscapeString(b.brand.Website)))
+			html.EscapeString(brand.Website), html.EscapeString(brand.Website)))
 	}
 	if len(contacts) > 0 {
 		footer.WriteString(`<p style="margin:0 0 6px;font-size:13px;color:#9ca3af;">` +
@@ -104,13 +127,13 @@ func (b *Builder) Render(innerHTML string) string {
 	}
 	footer.WriteString(fmt.Sprintf(
 		`<p style="margin:0;font-size:12px;color:#b5bcc6;">&copy; %d %s. All rights reserved.</p>`,
-		year, html.EscapeString(b.brand.Name)))
+		year, html.EscapeString(brand.Name)))
 
 	tag := ""
-	if b.brand.TagLine != "" {
+	if brand.TagLine != "" {
 		tag = fmt.Sprintf(
 			`<div style="font-size:12px;color:#c7d2da;margin-top:2px;">%s</div>`,
-			html.EscapeString(b.brand.TagLine))
+			html.EscapeString(brand.TagLine))
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -132,5 +155,5 @@ func (b *Builder) Render(innerHTML string) string {
 </td></tr>
 </table>
 </body></html>`,
-		accent, html.EscapeString(b.brand.Name), tag, innerHTML, footer.String())
+		accent, html.EscapeString(brand.Name), tag, innerHTML, footer.String())
 }

@@ -19,6 +19,7 @@ type MenuItem struct {
 	VenueID     uuid.UUID  `json:"venue_id"`
 	CategoryID  uuid.UUID  `json:"category_id"`
 	StationID   *uuid.UUID `json:"station_id,omitempty"`
+	StationName string     `json:"station_name,omitempty"` // read-only, for roles without stations.view
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
 	PriceCents  int64      `json:"price_cents"`
@@ -70,11 +71,4 @@ type MenuModifier struct {
 type MenuCategoryView struct {
 	MenuCategory
 	Items []MenuItem `json:"items"`
-}
-
-// LiveMenu is the public, read-only view a guest sees after scanning a QR.
-type LiveMenu struct {
-	VenueID    uuid.UUID          `json:"venue_id"`
-	VenueName  string             `json:"venue_name"`
-	Categories []MenuCategoryView `json:"categories"`
 }

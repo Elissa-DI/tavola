@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -82,6 +83,21 @@ type CreateInvoiceInput struct {
 // CreateForOrder issues an invoice for an order, snapshotting its line items and
 // computing the total. One active (non-void) invoice is allowed per order.
 func (s *InvoiceService) CreateForOrder(ctx context.Context, venueID uuid.UUID, in CreateInvoiceInput) (*domain.Invoice, error) {
+	var inv *domain.Invoice
+	// The order stays locked while it is billed, so a dish cancelled at the same
+	// moment is either left off the bill or refused.
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.orders.LockOrder(ctx, venueID, in.OrderID); err != nil {
+			return err
+		}
+		var err error
+		inv, err = s.createForOrder(ctx, venueID, in)
+		return err
+	})
+	return inv, err
+}
+
+func (s *InvoiceService) createForOrder(ctx context.Context, venueID uuid.UUID, in CreateInvoiceInput) (*domain.Invoice, error) {
 	order, err := s.orders.GetOrder(ctx, venueID, in.OrderID)
 	if err != nil {
 		return nil, err
@@ -214,7 +230,17 @@ type SetChargesInput struct {
 // SetCharges updates tax, tip and/or discount on a draft/open invoice and
 // recomputes the total. Only the fields provided are changed.
 func (s *InvoiceService) SetCharges(ctx context.Context, venueID, id uuid.UUID, in SetChargesInput) (*domain.Invoice, error) {
-	inv, err := s.invoices.GetInvoice(ctx, venueID, id)
+	var inv *domain.Invoice
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		inv, err = s.setChargesLocked(ctx, venueID, id, in)
+		return err
+	})
+	return inv, err
+}
+
+func (s *InvoiceService) setChargesLocked(ctx context.Context, venueID, id uuid.UUID, in SetChargesInput) (*domain.Invoice, error) {
+	inv, err := s.invoices.LockInvoice(ctx, venueID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +260,9 @@ func (s *InvoiceService) SetCharges(ctx context.Context, venueID, id uuid.UUID, 
 		return nil, fmt.Errorf("%w: tax, tip and discount cannot be negative", domain.ErrInvalidInput)
 	}
 	inv.ComputeTotal()
+	if inv.AmountPaidCents > 0 && inv.TotalCents <= inv.AmountPaidCents {
+		return nil, fmt.Errorf("%w: the total must stay above what is already paid", domain.ErrInvalidInput)
+	}
 	if err := s.invoices.UpdateInvoice(ctx, inv); err != nil {
 		return nil, err
 	}
@@ -242,7 +271,17 @@ func (s *InvoiceService) SetCharges(ctx context.Context, venueID, id uuid.UUID, 
 
 // Void cancels an unpaid invoice, freeing the order for a new one.
 func (s *InvoiceService) Void(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error) {
-	inv, err := s.invoices.GetInvoice(ctx, venueID, id)
+	var inv *domain.Invoice
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		inv, err = s.voidLocked(ctx, venueID, id)
+		return err
+	})
+	return inv, err
+}
+
+func (s *InvoiceService) voidLocked(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error) {
+	inv, err := s.invoices.LockInvoice(ctx, venueID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +313,8 @@ type PayInput struct {
 // Pay collects a payment against an invoice through the chosen provider. It is
 // idempotent on IdempotencyKey: a repeat with the same key never charges twice.
 // Partial amounts are allowed (split payments); when the balance clears, the
-// invoice is marked paid, its order completed, and a PDF receipt emailed.
+// invoice is marked paid and a PDF receipt emailed. The order is completed if it
+// was served; one that had to be paid first goes to the stations instead.
 func (s *InvoiceService) Pay(ctx context.Context, venueID, id uuid.UUID, in PayInput) (*domain.Invoice, error) {
 	if strings.TrimSpace(in.IdempotencyKey) == "" {
 		return nil, fmt.Errorf("%w: an idempotency key is required", domain.ErrInvalidInput)
@@ -282,21 +322,54 @@ func (s *InvoiceService) Pay(ctx context.Context, venueID, id uuid.UUID, in PayI
 	if !domain.ValidPaymentMethod(in.Method) {
 		return nil, fmt.Errorf("%w: invalid payment method %q", domain.ErrInvalidInput, in.Method)
 	}
-	inv, err := s.invoices.GetInvoice(ctx, venueID, id)
+
+	// The invoice stays locked while the payment is taken, so two payments (or a
+	// payment and an edit) cannot overwrite each other's amounts.
+	var inv *domain.Invoice
+	var fullyPaid bool
+	var declined error
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		inv, fullyPaid, declined, err = s.payLocked(ctx, venueID, id, in)
+		return err
+	})
 	if err != nil {
 		return nil, err
+	}
+	if declined != nil {
+		return nil, declined
+	}
+	if fullyPaid {
+		// First, because a kitchen may be waiting for this payment.
+		if s.observer != nil {
+			s.observer.InvoicePaid(context.WithoutCancel(ctx), venueID, inv)
+		}
+		s.sendReceipt(ctx, venueID, inv.ID, "")
+	}
+	return s.Get(ctx, venueID, id)
+}
+
+// payLocked takes the payment inside the caller's Tx. A declined charge comes
+// back as declined, not err, so that its failed payment row is still committed.
+func (s *InvoiceService) payLocked(ctx context.Context, venueID, id uuid.UUID, in PayInput) (inv *domain.Invoice, fullyPaid bool, declined, err error) {
+	inv, err = s.invoices.LockInvoice(ctx, venueID, id)
+	if err != nil {
+		return nil, false, nil, err
 	}
 
 	// Idempotency: a prior payment with this key decides the outcome.
 	if prior, err := s.invoices.GetPaymentByIdempotencyKey(ctx, venueID, in.IdempotencyKey); err == nil && prior != nil {
-		if prior.Status == domain.PaymentFailed {
-			return nil, fmt.Errorf("%w: this payment already failed; retry with a new key", domain.ErrPaymentFailed)
+		if prior.InvoiceID != id {
+			return nil, false, nil, fmt.Errorf("%w: this key was used for another invoice", domain.ErrConflict)
 		}
-		return s.Get(ctx, venueID, id) // succeeded/refunded already recorded
+		if prior.Status == domain.PaymentFailed {
+			return nil, false, nil, fmt.Errorf("%w: this payment already failed; retry with a new key", domain.ErrPaymentFailed)
+		}
+		return inv, false, nil, nil // already recorded
 	}
 
 	if !inv.Status.Payable() {
-		return nil, fmt.Errorf("%w: a %s invoice cannot take payment", domain.ErrInvalidInput, inv.Status)
+		return nil, false, nil, fmt.Errorf("%w: a %s invoice cannot take payment", domain.ErrInvalidInput, inv.Status)
 	}
 	balance := inv.BalanceCents()
 	amount := in.AmountCents
@@ -304,15 +377,15 @@ func (s *InvoiceService) Pay(ctx context.Context, venueID, id uuid.UUID, in PayI
 		amount = balance
 	}
 	if amount <= 0 {
-		return nil, fmt.Errorf("%w: amount must be positive", domain.ErrInvalidInput)
+		return nil, false, nil, fmt.Errorf("%w: amount must be positive", domain.ErrInvalidInput)
 	}
 	if amount > balance {
-		return nil, fmt.Errorf("%w: amount %d exceeds the balance of %d", domain.ErrInvalidInput, amount, balance)
+		return nil, false, nil, fmt.Errorf("%w: amount %d exceeds the balance of %d", domain.ErrInvalidInput, amount, balance)
 	}
 
 	prov, err := s.providers.Resolve(in.Provider)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrInvalidInput, err)
+		return nil, false, nil, fmt.Errorf("%w: %v", domain.ErrInvalidInput, err)
 	}
 
 	now := time.Now().UTC()
@@ -329,13 +402,15 @@ func (s *InvoiceService) Pay(ctx context.Context, venueID, id uuid.UUID, in PayI
 		if chargeErr != nil {
 			msg = chargeErr.Error()
 		}
-		_ = s.invoices.CreatePayment(ctx, &domain.Payment{
+		if err := s.invoices.CreatePayment(ctx, &domain.Payment{
 			ID: uuid.New(), VenueID: venueID, InvoiceID: inv.ID, Provider: prov.Name(),
 			Method: in.Method, AmountCents: amount, Currency: inv.Currency, Status: domain.PaymentFailed,
 			ProviderRef: res.ProviderRef, IdempotencyKey: in.IdempotencyKey, Error: msg,
 			CreatedBy: in.CreatedBy, CreatedAt: now, UpdatedAt: now,
-		})
-		return nil, fmt.Errorf("%w: %s", domain.ErrPaymentFailed, msg)
+		}); err != nil {
+			return nil, false, nil, err
+		}
+		return inv, false, fmt.Errorf("%w: %s", domain.ErrPaymentFailed, msg), nil
 	}
 
 	pay := &domain.Payment{
@@ -348,47 +423,58 @@ func (s *InvoiceService) Pay(ctx context.Context, venueID, id uuid.UUID, in PayI
 		pay.CapturedAt = &now
 	}
 
-	fullyPaid := false
-	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
-		if err := s.invoices.CreatePayment(ctx, pay); err != nil {
-			return err
+	if err := s.invoices.CreatePayment(ctx, pay); err != nil {
+		return nil, false, nil, err
+	}
+	if res.Status != domain.PaymentSucceeded {
+		return inv, false, nil, nil // pending (async gateway): invoice settles on webhook later
+	}
+	inv.AmountPaidCents += amount
+	if inv.FullyPaid() {
+		inv.Status = domain.InvoicePaid
+		inv.PaidAt = &now
+		fullyPaid = true
+	}
+	if err := s.invoices.UpdateInvoice(ctx, inv); err != nil {
+		return nil, false, nil, err
+	}
+	// Served and paid is completed. An order still on its way completes when its
+	// last ticket is served.
+	if fullyPaid && inv.OrderID != nil {
+		if err := s.orders.LockOrder(ctx, venueID, *inv.OrderID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, false, nil, err
 		}
-		if res.Status != domain.PaymentSucceeded {
-			return nil // pending (async gateway): invoice settles on webhook later
+		order, err := s.orders.GetOrder(ctx, venueID, *inv.OrderID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, false, nil, err
 		}
-		inv.AmountPaidCents += amount
-		if inv.FullyPaid() {
-			inv.Status = domain.InvoicePaid
-			inv.PaidAt = &now
-			fullyPaid = true
-		}
-		if err := s.invoices.UpdateInvoice(ctx, inv); err != nil {
-			return err
-		}
-		// A fully-paid order is completed (the terminal post-payment state).
-		if fullyPaid && inv.OrderID != nil {
-			if order, err := s.orders.GetOrder(ctx, venueID, *inv.OrderID); err == nil &&
-				!order.Status.IsTerminal() {
-				order.Status = domain.OrderCompleted
-				order.CompletedAt = &now
-				if err := s.orders.UpdateOrder(ctx, order); err != nil {
-					return err
-				}
+		if err == nil {
+			if err := s.settleOrder(ctx, order, now); err != nil {
+				return nil, false, nil, err
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
+	return inv, fullyPaid, nil, nil
+}
 
-	if fullyPaid {
-		s.sendReceipt(ctx, venueID, inv.ID, "")
-		if s.observer != nil {
-			s.observer.InvoicePaid(ctx, venueID, inv)
-		}
+// settleOrder records on a locked order that its bill was paid.
+func (s *InvoiceService) settleOrder(ctx context.Context, order *domain.Order, now time.Time) error {
+	switch {
+	case order.AwaitingPayment():
+		order.ReleasedAt = &now
+	case order.Status == domain.OrderServed:
+		order.Status, order.CompletedAt = domain.OrderCompleted, &now
+	default:
+		return nil
 	}
-	return s.Get(ctx, venueID, id)
+	if err := s.orders.UpdateOrder(ctx, order); err != nil {
+		return err
+	}
+	// Completing frees the table, unless another live order is on it.
+	if order.Status == domain.OrderCompleted && order.TableID != nil {
+		return s.orders.ReleaseTableIfIdle(ctx, order.VenueID, *order.TableID)
+	}
+	return nil
 }
 
 // RefundInput requests the return of money from a paid invoice.
@@ -402,25 +488,41 @@ type RefundInput struct {
 // refund payment (negative amount). When nothing paid remains, the invoice is
 // marked refunded.
 func (s *InvoiceService) Refund(ctx context.Context, venueID, id uuid.UUID, in RefundInput) (*domain.Invoice, error) {
-	inv, err := s.invoices.GetInvoice(ctx, venueID, id)
+	var inv *domain.Invoice
+	var amount int64
+	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		inv, amount, err = s.refundLocked(ctx, venueID, id, in)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
+	s.notifyRefund(ctx, venueID, inv, amount)
+	return s.Get(ctx, venueID, id)
+}
+
+// refundLocked refunds inside the caller's Tx and returns the refunded amount.
+func (s *InvoiceService) refundLocked(ctx context.Context, venueID, id uuid.UUID, in RefundInput) (*domain.Invoice, int64, error) {
+	inv, err := s.invoices.LockInvoice(ctx, venueID, id)
+	if err != nil {
+		return nil, 0, err
+	}
 	if inv.AmountPaidCents <= 0 {
-		return nil, fmt.Errorf("%w: nothing has been paid on this invoice", domain.ErrInvalidInput)
+		return nil, 0, fmt.Errorf("%w: nothing has been paid on this invoice", domain.ErrInvalidInput)
 	}
 	amount := in.AmountCents
 	if amount == 0 {
 		amount = inv.AmountPaidCents
 	}
 	if amount <= 0 || amount > inv.AmountPaidCents {
-		return nil, fmt.Errorf("%w: refund amount must be between 1 and %d", domain.ErrInvalidInput, inv.AmountPaidCents)
+		return nil, 0, fmt.Errorf("%w: refund amount must be between 1 and %d", domain.ErrInvalidInput, inv.AmountPaidCents)
 	}
 
 	// Refund against the most recent succeeded charge's provider/reference.
 	payments, err := s.invoices.ListPaymentsByInvoice(ctx, inv.ID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var provName, ref string
 	for i := len(payments) - 1; i >= 0; i-- {
@@ -431,7 +533,7 @@ func (s *InvoiceService) Refund(ctx context.Context, venueID, id uuid.UUID, in R
 	}
 	prov, err := s.providers.Resolve(provName)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrInvalidInput, err)
+		return nil, 0, fmt.Errorf("%w: %v", domain.ErrInvalidInput, err)
 	}
 	res, refErr := prov.Refund(ctx, payment.RefundRequest{
 		VenueID: venueID, InvoiceID: inv.ID, ProviderRef: ref, AmountCents: amount,
@@ -442,7 +544,7 @@ func (s *InvoiceService) Refund(ctx context.Context, venueID, id uuid.UUID, in R
 		if refErr != nil {
 			msg = refErr.Error()
 		}
-		return nil, fmt.Errorf("%w: refund declined: %s", domain.ErrPaymentFailed, msg)
+		return nil, 0, fmt.Errorf("%w: refund declined: %s", domain.ErrPaymentFailed, msg)
 	}
 
 	now := time.Now().UTC()
@@ -453,21 +555,17 @@ func (s *InvoiceService) Refund(ctx context.Context, venueID, id uuid.UUID, in R
 		IdempotencyKey: "refund:" + uuid.NewString(), Error: "", CreatedBy: in.CreatedBy,
 		Metadata: map[string]any{"reason": in.Reason}, CapturedAt: &now, CreatedAt: now, UpdatedAt: now,
 	}
-	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
-		if err := s.invoices.CreatePayment(ctx, refund); err != nil {
-			return err
-		}
-		inv.AmountPaidCents -= amount
-		if inv.AmountPaidCents <= 0 {
-			inv.Status = domain.InvoiceRefunded
-		}
-		return s.invoices.UpdateInvoice(ctx, inv)
-	})
-	if err != nil {
-		return nil, err
+	if err := s.invoices.CreatePayment(ctx, refund); err != nil {
+		return nil, 0, err
 	}
-	s.notifyRefund(ctx, venueID, inv, amount)
-	return s.Get(ctx, venueID, id)
+	inv.AmountPaidCents -= amount
+	if inv.AmountPaidCents <= 0 {
+		inv.Status = domain.InvoiceRefunded
+	}
+	if err := s.invoices.UpdateInvoice(ctx, inv); err != nil {
+		return nil, 0, err
+	}
+	return inv, amount, nil
 }
 
 // SendReceipt (re)sends the PDF receipt for an invoice, optionally to an email

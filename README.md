@@ -335,6 +335,8 @@ admin-provisioned and set their own password through an emailed link. The full a
 including the captcha / device-fingerprint contract for the frontend — is documented in
 [`docs/AUTH.md`](docs/AUTH.md).
 
+Push notifications to phones are described in [`docs/PUSH.md`](docs/PUSH.md).
+
 ---
 
 ## API Documentation

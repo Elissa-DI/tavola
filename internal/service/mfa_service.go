@@ -10,7 +10,6 @@ import (
 	"github.com/Elissa-DI/tavola/internal/domain"
 	"github.com/Elissa-DI/tavola/internal/repository"
 	"github.com/Elissa-DI/tavola/pkg/crypto"
-	"github.com/Elissa-DI/tavola/pkg/hash"
 )
 
 const recoveryCodeCount = 10
@@ -22,11 +21,15 @@ type MFAService struct {
 	recovery repository.MFARecoveryRepository
 	cipher   *crypto.Cipher
 	cfg      *config.Config
+	reauth   *Reauthenticator
 }
 
 // NewMFAService constructs an MFAService.
 func NewMFAService(users repository.UserRepository, recovery repository.MFARecoveryRepository, cipher *crypto.Cipher, cfg *config.Config) *MFAService {
-	return &MFAService{users: users, recovery: recovery, cipher: cipher, cfg: cfg}
+	return &MFAService{
+		users: users, recovery: recovery, cipher: cipher, cfg: cfg,
+		reauth: NewReauthenticator(users, nil, cfg), // these actions check the password only
+	}
 }
 
 var _ MFAVerifier = (*MFAService)(nil)
@@ -104,8 +107,8 @@ func (s *MFAService) Disable(ctx context.Context, venueID, userID uuid.UUID, pas
 	if !user.MFAEnabled {
 		return domain.ErrMFANotEnabled
 	}
-	if !hash.Compare(user.PasswordHash, password) {
-		return domain.ErrInvalidCreds
+	if err := s.reauth.Password(ctx, user, password); err != nil {
+		return err
 	}
 	if err := s.users.SetMFAEnabled(ctx, userID, false); err != nil {
 		return err
@@ -122,8 +125,8 @@ func (s *MFAService) RegenerateRecoveryCodes(ctx context.Context, venueID, userI
 	if !user.MFAEnabled {
 		return nil, domain.ErrMFANotEnabled
 	}
-	if !hash.Compare(user.PasswordHash, password) {
-		return nil, domain.ErrInvalidCreds
+	if err := s.reauth.Password(ctx, user, password); err != nil {
+		return nil, err
 	}
 	plain, hashes, err := generateRecoveryCodes(recoveryCodeCount)
 	if err != nil {

@@ -22,14 +22,15 @@ func NewTableHandler(t *service.TableService) *TableHandler {
 }
 
 type tableRequest struct {
-	Label string `json:"label" validate:"required,max=120"`
-	Kind  string `json:"kind" validate:"omitempty,oneof=table room"`
-	Zone  string `json:"zone" validate:"max=120"`
-	Seats int    `json:"seats" validate:"min=0"`
+	Label  string `json:"label" validate:"required,max=120"`
+	Kind   string `json:"kind" validate:"omitempty,oneof=table room"`
+	Zone   string `json:"zone" validate:"max=120"`
+	Seats  int    `json:"seats" validate:"min=0,max=1000"`
+	Active *bool  `json:"active"`
 }
 
 func (r tableRequest) toInput() service.TableInput {
-	return service.TableInput{Label: r.Label, Kind: domain.TableKind(r.Kind), Zone: r.Zone, Seats: r.Seats}
+	return service.TableInput{Label: r.Label, Kind: domain.TableKind(r.Kind), Zone: r.Zone, Seats: r.Seats, Active: r.Active}
 }
 
 // List returns the venue's tables/rooms.

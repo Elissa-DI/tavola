@@ -17,12 +17,13 @@ import (
 type MenuService struct {
 	menu     repository.MenuRepository
 	stations repository.StationRepository
+	uploads  *UploadService
 	tx       repository.Tx
 }
 
 // NewMenuService constructs a MenuService.
-func NewMenuService(menu repository.MenuRepository, stations repository.StationRepository, tx repository.Tx) *MenuService {
-	return &MenuService{menu: menu, stations: stations, tx: tx}
+func NewMenuService(menu repository.MenuRepository, stations repository.StationRepository, uploads *UploadService, tx repository.Tx) *MenuService {
+	return &MenuService{menu: menu, stations: stations, uploads: uploads, tx: tx}
 }
 
 // --- categories ---
@@ -75,9 +76,19 @@ func (s *MenuService) UpdateCategory(ctx context.Context, venueID, id uuid.UUID,
 	return c, nil
 }
 
-// DeleteCategory soft-deletes a category and its items (items cascade-hide via
-// their category being gone from the live menu; rows remain soft-deletable).
+// DeleteCategory soft-deletes an empty category. One that still has dishes is
+// refused: they would silently vanish from the guest menu.
 func (s *MenuService) DeleteCategory(ctx context.Context, venueID, id uuid.UUID) error {
+	if _, err := s.menu.GetCategory(ctx, venueID, id); err != nil {
+		return err
+	}
+	n, err := s.menu.CountItemsInCategory(ctx, venueID, id)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: move or delete the dishes in this category first (%d left)", domain.ErrInvalidInput, n)
+	}
 	return s.menu.SoftDeleteCategory(ctx, venueID, id)
 }
 
@@ -101,6 +112,12 @@ type ItemInput struct {
 	Variants       []domain.MenuVariant
 	ModifierGroups []domain.MenuModifierGroup
 }
+
+const (
+	maxVariants       = 20
+	maxModifierGroups = 20
+	maxModifiers      = 50
+)
 
 func (s *MenuService) validateItem(ctx context.Context, venueID uuid.UUID, in *ItemInput) error {
 	in.Name = strings.TrimSpace(in.Name)
@@ -132,6 +149,9 @@ func (s *MenuService) validateItem(ctx context.Context, venueID uuid.UUID, in *I
 			return fmt.Errorf("%w: station does not belong to this venue", domain.ErrInvalidInput)
 		}
 	}
+	if len(in.Variants) > maxVariants || len(in.ModifierGroups) > maxModifierGroups {
+		return fmt.Errorf("%w: a dish takes up to %d variants and %d option groups", domain.ErrInvalidInput, maxVariants, maxModifierGroups)
+	}
 	for i := range in.Variants {
 		if strings.TrimSpace(in.Variants[i].Name) == "" {
 			return fmt.Errorf("%w: variant name is required", domain.ErrInvalidInput)
@@ -144,6 +164,16 @@ func (s *MenuService) validateItem(ctx context.Context, venueID uuid.UUID, in *I
 		g := &in.ModifierGroups[gi]
 		if strings.TrimSpace(g.Name) == "" {
 			return fmt.Errorf("%w: modifier group name is required", domain.ErrInvalidInput)
+		}
+		if len(g.Modifiers) == 0 || len(g.Modifiers) > maxModifiers {
+			return fmt.Errorf("%w: option group %q needs between 1 and %d options", domain.ErrInvalidInput, g.Name, maxModifiers)
+		}
+		// Required and "pick at least one" are the same promise; keep them in step.
+		if g.Required && g.MinSelect == 0 {
+			g.MinSelect = 1
+		}
+		if g.MinSelect > len(g.Modifiers) {
+			return fmt.Errorf("%w: option group %q asks for more choices than it has", domain.ErrInvalidInput, g.Name)
 		}
 		if g.MinSelect < 0 || g.MaxSelect < 0 || (g.MaxSelect > 0 && g.MinSelect > g.MaxSelect) {
 			return fmt.Errorf("%w: invalid modifier group selection bounds", domain.ErrInvalidInput)
@@ -171,10 +201,14 @@ func (s *MenuService) CreateItem(ctx context.Context, venueID uuid.UUID, in Item
 		VenueID:    venueID, CategoryID: in.CategoryID, StationID: in.StationID,
 		Name: in.Name, Description: strings.TrimSpace(in.Description), PriceCents: in.PriceCents,
 		Currency: in.Currency, Available: in.Available, DietaryTags: in.DietaryTags,
-		Allergens: in.Allergens, ImageURL: strings.TrimSpace(in.ImageURL),
+		Allergens:   in.Allergens,
 		PrepMinutes: in.PrepMinutes, SortOrder: in.SortOrder,
 	}
 	err := s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		if item.ImageURL, err = s.uploads.Claim(ctx, venueID, in.ImageURL, ""); err != nil {
+			return err
+		}
 		if err := s.menu.CreateItem(ctx, item); err != nil {
 			return err
 		}
@@ -222,9 +256,13 @@ func (s *MenuService) UpdateItem(ctx context.Context, venueID, id uuid.UUID, in 
 	item.Name, item.Description, item.PriceCents = in.Name, strings.TrimSpace(in.Description), in.PriceCents
 	item.Currency, item.Available = in.Currency, in.Available
 	item.DietaryTags, item.Allergens = in.DietaryTags, in.Allergens
-	item.ImageURL, item.SortOrder = strings.TrimSpace(in.ImageURL), in.SortOrder
-	item.PrepMinutes = in.PrepMinutes
+	item.SortOrder, item.PrepMinutes = in.SortOrder, in.PrepMinutes
+	oldImage := item.ImageURL
 	err = s.tx.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		if item.ImageURL, err = s.uploads.Claim(ctx, venueID, in.ImageURL, oldImage); err != nil {
+			return err
+		}
 		if err := s.menu.UpdateItem(ctx, item); err != nil {
 			return err
 		}
@@ -236,10 +274,20 @@ func (s *MenuService) UpdateItem(ctx context.Context, venueID, id uuid.UUID, in 
 	if err != nil {
 		return nil, err
 	}
+	// Harmless when the image did not change: one still in use is never removed.
+	s.uploads.Release(ctx, venueID, oldImage)
 	return s.GetItem(ctx, venueID, item.ID)
 }
 
-// DeleteItem soft-deletes an item.
+// SetItemAvailable shows or hides a dish without touching anything else on it.
+func (s *MenuService) SetItemAvailable(ctx context.Context, venueID, id uuid.UUID, available bool) (*domain.MenuItem, error) {
+	if err := s.menu.SetItemAvailable(ctx, venueID, id, available); err != nil {
+		return nil, err
+	}
+	return s.GetItem(ctx, venueID, id)
+}
+
+// DeleteItem soft-deletes an item. Its image stays with the row.
 func (s *MenuService) DeleteItem(ctx context.Context, venueID, id uuid.UUID) error {
 	return s.menu.SoftDeleteItem(ctx, venueID, id)
 }

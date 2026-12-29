@@ -134,11 +134,20 @@ Under `/api/v1`, behind the venue token.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/subscription` | `venue.view` | the owner's plan, resolved entitlements, and every feature with its `entitled/enabled/locked` state (locked = upsell) |
+| GET | `/subscription` | `venue.view` | the owner's plan, its dates (`subscription`), resolved entitlements, and every feature with its `entitled/enabled/locked` state (locked = upsell) |
 | POST | `/subscription/toggle` | `venue.manage_modules` | switch an entitled feature on/off — `{feature, enabled}` (refuses to enable a feature not in the plan) |
+| GET | `/subscription/plans` | `venue.view` | active packages, currency, own subscription, `checkout_available`, `test_mode` |
+| GET | `/subscription/quote?package_key=&billing_cycle=` | `subscription.manage` | price now, credit, dates, features gained and lost (`in_use`; includes those whose requirement goes, such as shifts without staff), limits already exceeded |
+| POST | `/subscription/checkout` | `subscription.manage` | start a payment — `{package_key, billing_cycle, idempotency_key}`; the server sets the price |
+| POST | `/subscription/payments/:id/confirm` | `subscription.manage` | charge it — `{method: mobile_money\|card}`; the test provider also reads `simulate: approve\|decline` |
+| GET | `/subscription/payments` | `subscription.manage` | payment history |
+| PUT / DELETE | `/subscription/scheduled-change` | `subscription.manage` | schedule or cancel a downgrade — `{package_key, billing_cycle}` |
 
-The owner **never** decides entitlement — they only toggle within the ceiling the
-plan sets. The platform admin is the only one who widens that ceiling.
+Only the Owner role has `subscription.manage` by default.
+
+The owner **never** sets entitlement directly: they toggle within the ceiling of
+their plan. That ceiling moves when they pay for another plan or a platform admin
+changes it.
 
 ## Frontend guide
 
@@ -172,10 +181,43 @@ left untouched, so admin edits always survive a restart.
 
 ## Billing provider
 
-Billing follows the same pluggable pattern as Phase 6 payments: the subscription
-carries `provider` (default `manual` — staff mark a venue active) and
-`provider_ref`. A real subscription processor plugs in behind that seam later
-without touching the enforcement path.
+Venues pay through a provider (`payment.NewCheckoutProvider`), so Irembo Pay or
+CentriPay can be added by implementing one interface. Only `simulated` exists
+today. It moves no money, is marked `is_test`, and runs only when
+`APP_ENV=development` or `PAYMENT_ALLOW_SIMULATED=true`. Otherwise checkout is off
+(`checkout_available: false`) and staff assign plans by hand (`provider: manual`).
+
+### Rules
+
+A month is 30 days and a year is 365.
+
+| Choice | Starts | Costs |
+|---|---|---|
+| nothing paid is running | now, or at the old end date within the 7 days' grace | full price |
+| same plan and cycle (last 14 days only) | after the current period | full price |
+| higher tier, or monthly to annual on the same plan | now, for a full new period | price minus credit |
+| anything else | when the current period ends | nothing now, no refund |
+
+**Proration:** `credit = paid for this period x unused whole days / days in the
+period`. Time given by staff earns no credit, because nothing was paid for it.
+
+At the end of a paid period the plan (or the scheduled one) becomes `past_due` with
+7 days' grace. Plans managed by staff never lapse on their own.
+
+### Safety
+
+- Repeating a checkout with the same key returns the same payment; the same key for
+  another plan is 409.
+- A price is held for 30 minutes. If the plan or its price changed meanwhile,
+  confirming is refused with 409.
+- Confirming twice, even at once, charges once. One charge per venue at a time.
+- A decline is 402 and changes nothing. Another venue's payment is 404.
+
+### Notices
+
+When a venue pays, staff change its plan, or a paid period ends, Owners get an email
+and Owners and Managers an in-app notice linking to `/subscription`. They are sent
+after the change is saved, once per payment; a failed email never undoes it.
 
 ## Files
 
@@ -184,5 +226,7 @@ without touching the enforcement path.
 - Middleware gate: `internal/middleware/entitlement.go`
 - Repositories: `internal/repository/postgres/{package,subscription,provisioning}_repository.go`
 - Handlers: `internal/handler/{plan,subscription}_handler.go`
-- Migration: `migrations/000013_subscriptions.{up,down}.sql`
+- Payments: `internal/domain/billing.go`, `internal/service/billing_service.go`,
+  `internal/payment/simulated.go`, `internal/handler/billing_handler.go`
+- Migrations: `000013_subscriptions`, `000020_account_billing`
 - Seed: `internal/seed/seed.go` (`Packages`)

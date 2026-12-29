@@ -71,6 +71,40 @@ func TestBroadcastReachesOnlyTheTargetUser(t *testing.T) {
 	}
 }
 
+func TestBroadcastVenueIsTenantAndPermissionSafe(t *testing.T) {
+	h := NewHub()
+	venue, other := uuid.New(), uuid.New()
+	cases := map[string]struct {
+		auth Auth
+		want bool
+	}{
+		"same venue with permission":    {Auth{VenueID: venue, Perms: []string{"orders.view"}}, true},
+		"same venue without permission": {Auth{VenueID: venue, Perms: []string{"menu.view"}}, false},
+		"other venue with permission":   {Auth{VenueID: other, Perms: []string{"orders.view"}}, false},
+		"no venue":                      {Auth{Perms: []string{"orders.view"}}, false},
+	}
+	conns := map[string]*websocket.Conn{}
+	for name, tc := range cases {
+		id := uuid.New()
+		conns[name] = dial(t, serve(t, h, id, tc.auth))
+		waitCount(t, h, id, 1)
+	}
+	h.BroadcastVenue(venue, "orders.view", []byte("changed"))
+	h.BroadcastVenue(uuid.Nil, "orders.view", []byte("nobody"))
+
+	for name, tc := range cases {
+		wait := 150 * time.Millisecond
+		if tc.want {
+			wait = 5 * time.Second
+		}
+		_ = conns[name].SetReadDeadline(time.Now().Add(wait))
+		_, msg, err := conns[name].ReadMessage()
+		if got := err == nil; got != tc.want {
+			t.Errorf("%s: received = %v (%q), want %v", name, got, msg, tc.want)
+		}
+	}
+}
+
 func TestDisconnectUnregisters(t *testing.T) {
 	h := NewHub()
 	id := uuid.New()

@@ -23,6 +23,7 @@ type SubscriptionService struct {
 	venues       repository.VenueRepository
 	provisioning repository.ProvisioningRepository
 	resolver     *EntitlementResolver
+	billing      *BillingService
 }
 
 // NewSubscriptionService constructs a SubscriptionService.
@@ -32,10 +33,11 @@ func NewSubscriptionService(
 	venues repository.VenueRepository,
 	provisioning repository.ProvisioningRepository,
 	resolver *EntitlementResolver,
+	billing *BillingService,
 ) *SubscriptionService {
 	return &SubscriptionService{
 		subs: subs, packages: packages, venues: venues,
-		provisioning: provisioning, resolver: resolver,
+		provisioning: provisioning, resolver: resolver, billing: billing,
 	}
 }
 
@@ -99,40 +101,67 @@ func (s *SubscriptionService) Assign(ctx context.Context, venueID uuid.UUID, in 
 		return nil, fmt.Errorf("%w: package %q is not active", domain.ErrInvalidInput, pkg.Key)
 	}
 	now := time.Now().UTC()
-	periodEnd := now.Add(periodLength(cycle))
+	periodEnd := now.Add(domain.PeriodLength(cycle))
+	changed := false
 
-	sub, err := s.subs.GetByVenue(ctx, venueID)
-	switch {
-	case err == domain.ErrNotFound:
-		sub = &domain.Subscription{
-			BaseEntity:       domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
-			VenueID:          venueID,
-			PackageID:        pkg.ID,
-			State:            domain.SubActive,
-			BillingCycle:     cycle,
-			CurrentPeriodEnd: &periodEnd,
-			Provider:         "manual",
-			Grants:           []domain.Feature{},
-			Revokes:          []domain.Feature{},
+	err = s.billing.locked(ctx, venueID, func(ctx context.Context, sub *domain.Subscription) error {
+		if sub == nil {
+			changed = true
+			return s.subs.Create(ctx, &domain.Subscription{
+				BaseEntity:         domain.BaseEntity{ID: uuid.New(), CreatedAt: now, UpdatedAt: now},
+				VenueID:            venueID,
+				PackageID:          pkg.ID,
+				State:              domain.SubActive,
+				BillingCycle:       cycle,
+				CurrentPeriodStart: &now,
+				CurrentPeriodEnd:   &periodEnd,
+				Provider:           domain.ManualProvider,
+				Grants:             []domain.Feature{},
+				Revokes:            []domain.Feature{},
+			})
 		}
-		if err := s.subs.Create(ctx, sub); err != nil {
-			return nil, err
+		if alreadyAssigned(sub, pkg.ID, cycle, now) {
+			return nil
 		}
-	case err != nil:
-		return nil, err
-	default:
+		changed = true
 		sub.PackageID = pkg.ID
 		sub.State = domain.SubActive
 		sub.BillingCycle = cycle
+		sub.CurrentPeriodStart = &now
 		sub.CurrentPeriodEnd = &periodEnd
+		// Time given by staff was not paid for online, so it earns no credit.
+		sub.CurrentPeriodPaidCents = 0
+		sub.Provider = domain.ManualProvider
+		sub.ProviderRef = ""
+		sub.TrialEndsAt = nil
 		sub.GraceUntil = nil
 		sub.CanceledAt = nil
-		if err := s.subs.Update(ctx, sub); err != nil {
-			return nil, err
-		}
+		sub.ClearPendingChange()
+		return s.subs.Update(ctx, sub)
+	})
+	if err != nil {
+		return nil, err
 	}
 	s.resolver.Invalidate()
-	return s.subs.GetByVenue(ctx, venueID)
+	sub, err := s.subs.GetByVenue(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		s.billing.AnnounceAssigned(ctx, sub)
+	}
+	return sub, nil
+}
+
+// alreadyAssigned spots a request that changes nothing: a repeat of one that
+// just went through, or the plan the venue is itself paying for. Assigning a
+// venue's own paid plan again must not hand it to staff and stop it renewing.
+func alreadyAssigned(sub *domain.Subscription, packageID uuid.UUID, cycle domain.BillingCycle, now time.Time) bool {
+	if sub.PackageID != packageID || sub.BillingCycle != cycle || sub.PendingPackageID != nil || !sub.InPaidPeriod(now) {
+		return false
+	}
+	justStarted := sub.CurrentPeriodStart != nil && now.Sub(*sub.CurrentPeriodStart) < 24*time.Hour
+	return sub.Provider != domain.ManualProvider || justStarted
 }
 
 // SetStateInput changes a subscription's lifecycle state. GraceDays is only read
@@ -153,29 +182,45 @@ func (s *SubscriptionService) SetState(ctx context.Context, venueID uuid.UUID, i
 	if !domain.ValidSubscriptionState(in.State) {
 		return nil, fmt.Errorf("%w: unknown subscription state %q", domain.ErrInvalidInput, in.State)
 	}
-	sub, err := s.subs.GetByVenue(ctx, venueID)
-	if err != nil {
-		return nil, err
-	}
 	now := time.Now().UTC()
-	sub.State = in.State
-	switch in.State {
-	case domain.SubPastDue:
-		days := defaultGraceDays
-		if in.GraceDays != nil {
-			days = *in.GraceDays
+	return s.change(ctx, venueID, func(sub *domain.Subscription) {
+		sub.State = in.State
+		// Staff switching a plan back on after its period ran out take it over, or
+		// the next period check would end it again.
+		if (in.State == domain.SubActive || in.State == domain.SubTrialing) &&
+			sub.CurrentPeriodEnd != nil && !now.Before(*sub.CurrentPeriodEnd) {
+			sub.Provider = domain.ManualProvider
 		}
-		grace := now.Add(time.Duration(days) * 24 * time.Hour)
-		sub.GraceUntil = &grace
-		sub.CanceledAt = nil
-	case domain.SubCanceled:
-		sub.CanceledAt = &now
-		sub.GraceUntil = nil
-	default:
-		sub.GraceUntil = nil
-		sub.CanceledAt = nil
-	}
-	if err := s.subs.Update(ctx, sub); err != nil {
+		switch in.State {
+		case domain.SubPastDue:
+			days := defaultGraceDays
+			if in.GraceDays != nil {
+				days = *in.GraceDays
+			}
+			grace := now.Add(time.Duration(days) * 24 * time.Hour)
+			sub.GraceUntil = &grace
+			sub.CanceledAt = nil
+		case domain.SubCanceled:
+			sub.CanceledAt = &now
+			sub.GraceUntil = nil
+		default:
+			sub.GraceUntil = nil
+			sub.CanceledAt = nil
+		}
+	})
+}
+
+// change edits an existing subscription under the venue's plan lock, so staff
+// edits and a payment landing at the same moment cannot overwrite each other.
+func (s *SubscriptionService) change(ctx context.Context, venueID uuid.UUID, edit func(sub *domain.Subscription)) (*domain.Subscription, error) {
+	err := s.billing.locked(ctx, venueID, func(ctx context.Context, sub *domain.Subscription) error {
+		if sub == nil {
+			return domain.ErrNotFound
+		}
+		edit(sub)
+		return s.subs.Update(ctx, sub)
+	})
+	if err != nil {
 		return nil, err
 	}
 	s.resolver.Invalidate()
@@ -196,23 +241,16 @@ func (s *SubscriptionService) overrideFeature(ctx context.Context, venueID uuid.
 	if !domain.IsOptionalFeature(feature) {
 		return nil, fmt.Errorf("%w: %q is not a sellable optional feature", domain.ErrInvalidInput, feature)
 	}
-	sub, err := s.subs.GetByVenue(ctx, venueID)
-	if err != nil {
-		return nil, err
-	}
-	// A feature lives in exactly one override list; adding to one clears the other.
-	sub.Grants = removeFeature(sub.Grants, feature)
-	sub.Revokes = removeFeature(sub.Revokes, feature)
-	if grant {
-		sub.Grants = append(sub.Grants, feature)
-	} else {
-		sub.Revokes = append(sub.Revokes, feature)
-	}
-	if err := s.subs.Update(ctx, sub); err != nil {
-		return nil, err
-	}
-	s.resolver.Invalidate()
-	return s.subs.GetByVenue(ctx, venueID)
+	return s.change(ctx, venueID, func(sub *domain.Subscription) {
+		// A feature lives in exactly one override list; adding to one clears the other.
+		sub.Grants = removeFeature(sub.Grants, feature)
+		sub.Revokes = removeFeature(sub.Revokes, feature)
+		if grant {
+			sub.Grants = append(sub.Grants, feature)
+		} else {
+			sub.Revokes = append(sub.Revokes, feature)
+		}
+	})
 }
 
 // --- dedicated-instance provisioning (platform) ---
@@ -295,7 +333,10 @@ type FeatureStatus struct {
 // its entitled/enabled/locked state, and the quotas.
 type OwnerEntitlements struct {
 	Entitlements domain.Entitlements `json:"entitlements"`
-	Features     []FeatureStatus     `json:"features"`
+	// Subscription holds the billing cycle, period dates and any scheduled
+	// change. Nil when the venue has no plan.
+	Subscription *domain.Subscription `json:"subscription"`
+	Features     []FeatureStatus      `json:"features"`
 }
 
 // OwnerView builds the owner-facing entitlement view, merging the plan ceiling
@@ -310,7 +351,11 @@ func (s *SubscriptionService) OwnerView(ctx context.Context, venueID uuid.UUID) 
 	if err != nil {
 		return nil, err
 	}
-	out := &OwnerEntitlements{Entitlements: ent, Features: []FeatureStatus{}}
+	sub, err := s.billing.subscription(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	out := &OwnerEntitlements{Entitlements: ent, Subscription: sub, Features: []FeatureStatus{}}
 	for _, def := range domain.FeatureCatalog {
 		entitled := ent.Allows(def.Key)
 		fs := FeatureStatus{FeatureDef: def, Entitled: entitled, Locked: !entitled}
@@ -318,9 +363,7 @@ func (s *SubscriptionService) OwnerView(ctx context.Context, venueID uuid.UUID) 
 		case def.Kind == domain.FeatureCore:
 			fs.Enabled = true
 		case def.OwnerToggle:
-			if m, ok := def.Key.Module(); ok {
-				fs.Enabled = entitled && venue.ModuleEnabled(m)
-			}
+			fs.Enabled = domain.FeatureOn(ent, *venue, def.Key)
 		default:
 			// Platform-only (e.g. dedicated instance): enabled tracks entitlement.
 			fs.Enabled = entitled
@@ -338,18 +381,26 @@ func (s *SubscriptionService) ToggleModule(ctx context.Context, venueID uuid.UUI
 	if !ok || def.Kind == domain.FeatureCore || !def.OwnerToggle {
 		return nil, fmt.Errorf("%w: %q is not an owner-toggleable feature", domain.ErrInvalidInput, feature)
 	}
-	if on {
-		ent, err := s.resolver.Resolve(ctx, venueID)
-		if err != nil {
-			return nil, err
-		}
-		if !ent.Allows(feature) {
-			return nil, fmt.Errorf("%w: %q is not in the current plan", domain.ErrUpgradeRequired, feature)
-		}
+	ent, err := s.resolver.Resolve(ctx, venueID)
+	if err != nil {
+		return nil, err
+	}
+	if on && !ent.Allows(feature) {
+		return nil, fmt.Errorf("%w: %q is not in the current plan", domain.ErrUpgradeRequired, feature)
 	}
 	venue, err := s.venues.GetByID(ctx, venueID)
 	if err != nil {
 		return nil, err
+	}
+	// Features can build on each other: the base goes on first and off last.
+	if on {
+		if missing := domain.MissingRequirements(ent, *venue, feature); len(missing) > 0 {
+			return nil, fmt.Errorf("%w: %s needs %s. Turn that on first",
+				domain.ErrInvalidInput, def.Name, missing[0].Name)
+		}
+	} else if using := domain.DependentsOn(ent, *venue, feature); len(using) > 0 {
+		return nil, fmt.Errorf("%w: %s uses %s. Turn off %s first",
+			domain.ErrInvalidInput, using[0].Name, def.Name, using[0].Name)
 	}
 	m, _ := feature.Module()
 	if venue.Modules == nil {
@@ -360,13 +411,6 @@ func (s *SubscriptionService) ToggleModule(ctx context.Context, venueID uuid.UUI
 		return nil, err
 	}
 	return s.OwnerView(ctx, venueID)
-}
-
-func periodLength(c domain.BillingCycle) time.Duration {
-	if c == domain.BillingAnnual {
-		return 365 * 24 * time.Hour
-	}
-	return 30 * 24 * time.Hour
 }
 
 func removeFeature(list []domain.Feature, f domain.Feature) []domain.Feature {

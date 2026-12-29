@@ -33,6 +33,12 @@ func (s *NotificationService) MarkRead(ctx context.Context, venueID, userID, id 
 	return s.repo.MarkInAppRead(ctx, venueID, userID, id)
 }
 
+// MarkManyRead marks the user's own notifications read and returns how many were
+// unread. Ids that are unknown or belong to somebody else are ignored.
+func (s *NotificationService) MarkManyRead(ctx context.Context, venueID, userID uuid.UUID, ids []uuid.UUID) (int, error) {
+	return s.repo.MarkInAppReadMany(ctx, venueID, userID, ids)
+}
+
 // Send delivers a notification across channels via the Notifier.
 func (s *NotificationService) Send(ctx context.Context, req notification.Request) error {
 	return s.notifier.Notify(ctx, req)

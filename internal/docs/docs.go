@@ -22,6 +22,9 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -29,6 +32,161 @@ const docTemplate = `{
                     "account"
                 ],
                 "summary": "Delete my account",
+                "parameters": [
+                    {
+                        "description": "password and MFA code",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.deleteAccountRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/account/email": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Request a change of email address",
+                "parameters": [
+                    {
+                        "description": "new address and current password",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.changeEmailRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Cancel a change of email address",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/account/password-setup": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Email me a link to set a password",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/account/profile": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Get my profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Update my name",
+                "parameters": [
+                    {
+                        "description": "name",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateProfileRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -108,6 +266,182 @@ const docTemplate = `{
                         "required": true
                     }
                 ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/audits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audits"
+                ],
+                "summary": "List audit entries",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "search in actor, action and target",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "user, platform, guest, anonymous",
+                        "name": "actor_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "action names",
+                        "name": "action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "success, failed",
+                        "name": "outcome",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "RFC 3339 start",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "RFC 3339 end",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "HH:MM, daily",
+                        "name": "time_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "HH:MM, daily",
+                        "name": "time_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA zone of the daily hours",
+                        "name": "tz",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, up to 100",
+                        "name": "per_page",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/audits/actions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audits"
+                ],
+                "summary": "Audit action names",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/audits/export.csv": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "text/csv"
+                ],
+                "tags": [
+                    "audits"
+                ],
+                "summary": "Export audit entries",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    }
+                }
+            }
+        },
+        "/audits/stats": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audits"
+                ],
+                "summary": "Audit figures",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1928,6 +2262,30 @@ const docTemplate = `{
                 }
             }
         },
+        "/me/board": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "My station board",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/me/calls": {
             "get": {
                 "security": [
@@ -1942,6 +2300,107 @@ const docTemplate = `{
                     "orders"
                 ],
                 "summary": "My waiter calls",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/devices": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "notifications"
+                ],
+                "summary": "Receive push notifications on this phone",
+                "parameters": [
+                    {
+                        "description": "Expo push token and platform (ios or android)",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.deviceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "notifications"
+                ],
+                "summary": "Stop push notifications on this phone",
+                "parameters": [
+                    {
+                        "description": "Expo push token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.removeDeviceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/notice": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "me"
+                ],
+                "summary": "Platform notice",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1976,6 +2435,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/me/notifications/read": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "notifications"
+                ],
+                "summary": "Mark notifications read",
+                "parameters": [
+                    {
+                        "description": "1 to 100 notification ids; unknown and already read ones are ignored",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.markReadRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/me/notifications/{id}/read": {
             "post": {
                 "security": [
@@ -1999,6 +2496,30 @@ const docTemplate = `{
                         "required": true
                     }
                 ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shifts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "My shifts",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2088,6 +2609,43 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/media/menu/{venue}/{image}": {
+            "get": {
+                "produces": [
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp"
+                ],
+                "tags": [
+                    "uploads"
+                ],
+                "summary": "Get a dish image",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "venue",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "image id",
+                        "name": "image",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
                         }
                     }
                 }
@@ -2396,6 +2954,51 @@ const docTemplate = `{
                 }
             }
         },
+        "/menu/items/{id}/availability": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "menu"
+                ],
+                "summary": "Set a menu item's availability",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "item id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "availability",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.itemAvailabilityRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/orders": {
             "get": {
                 "security": [
@@ -2547,6 +3150,249 @@ const docTemplate = `{
                 }
             }
         },
+        "/orders/{id}/release": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "Prepare a pay-first order now",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "order id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/admins": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "List platform admins",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "Invite a platform admin",
+                "parameters": [
+                    {
+                        "description": "admin",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.inviteAdminRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/admins/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "Delete a platform admin",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "admin id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/admins/{id}/logout": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "Force a platform admin to sign out",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "admin id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/admins/{id}/password-link": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "Email a platform admin a password link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "admin id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/admins/{id}/status": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "Suspend or reactivate a platform admin",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "admin id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "state",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.suspendRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/admins/{id}/unlock": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-admins"
+                ],
+                "summary": "Unlock a platform admin",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "admin id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/platform/auth/change-password": {
             "post": {
                 "security": [
@@ -2642,6 +3488,57 @@ const docTemplate = `{
                 }
             }
         },
+        "/platform/auth/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Own platform profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Update own platform profile",
+                "parameters": [
+                    {
+                        "description": "profile",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateMeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/platform/auth/refresh": {
             "post": {
                 "consumes": [
@@ -2675,6 +3572,103 @@ const docTemplate = `{
                 }
             }
         },
+        "/platform/auth/sessions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Own platform sessions",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "End other platform sessions",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/auth/sessions/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "End own platform session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "session id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/auth/set-password": {
+            "post": {
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Set a platform password from a link",
+                "parameters": [
+                    {
+                        "description": "token and password",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.setPasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/platform/features": {
             "get": {
                 "security": [
@@ -2689,6 +3683,27 @@ const docTemplate = `{
                     "platform"
                 ],
                 "summary": "List the feature catalog",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/features/usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Feature usage",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2956,6 +3971,168 @@ const docTemplate = `{
                 }
             }
         },
+        "/platform/permissions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-roles"
+                ],
+                "summary": "Permission catalog",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/role-templates": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-roles"
+                ],
+                "summary": "List role templates",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/role-templates/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-roles"
+                ],
+                "summary": "Update a role template",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "template id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "role",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateRoleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/role-templates/{id}/apply": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-roles"
+                ],
+                "summary": "Apply a role template to existing venues",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "template id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-settings"
+                ],
+                "summary": "Platform settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-settings"
+                ],
+                "summary": "Update platform settings",
+                "parameters": [
+                    {
+                        "description": "settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/platform/subscriptions": {
             "get": {
                 "security": [
@@ -2970,6 +4147,615 @@ const docTemplate = `{
                     "platform"
                 ],
                 "summary": "List subscriptions",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "List venue users",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "name, email or venue",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "venue ids",
+                        "name": "venue",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "active, invited, disabled, locked, deleted",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "role names",
+                        "name": "role",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "on or off",
+                        "name": "mfa",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size, up to 100",
+                        "name": "per_page",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Venue user figures",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Get a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Delete a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Rename a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "name",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateUserNameRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/lock": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Lock a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "duration",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.lockUserRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/logout": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Force a venue user to sign out",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/password-link": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Email a venue user a password link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/reset-mfa": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Reset a venue user's two-step sign-in",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/restore": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Restore a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/sessions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "List a venue user's sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/sessions/{sid}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "End a venue user's session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "session id",
+                        "name": "sid",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/status": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Suspend or reactivate a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "state",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.suspendRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/users/{id}/unlock": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-users"
+                ],
+                "summary": "Unlock a venue user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venue-types": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-venue-types"
+                ],
+                "summary": "List venue types",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-venue-types"
+                ],
+                "summary": "Create a venue type",
+                "parameters": [
+                    {
+                        "description": "type",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.venueTypeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venue-types/{key}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-venue-types"
+                ],
+                "summary": "Update a venue type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "type key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "type",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.venueTypeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-venue-types"
+                ],
+                "summary": "Delete a venue type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "type key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -3033,6 +4819,131 @@ const docTemplate = `{
                 "responses": {
                     "201": {
                         "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venues/deleted": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "List deleted venues",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venues/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Get a venue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Update a venue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "venue",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateVenueRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Delete a venue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "confirmation",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.deleteVenueRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
                         }
@@ -3137,6 +5048,112 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venues/{id}/restore": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform"
+                ],
+                "summary": "Restore a venue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venues/{id}/roles": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-roles"
+                ],
+                "summary": "List a venue's roles",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/platform/venues/{id}/roles/{roleId}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "platform-roles"
+                ],
+                "summary": "Update a venue's role",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "role id",
+                        "name": "roleId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "role",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateRoleRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -3433,6 +5450,100 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/venues/{slug}/orders/{token}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Track an order",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "tracking token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/public/venues/{slug}/orders/{token}/devices": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Follow an order with push notifications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "tracking token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Expo push token and platform (ios or android)",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.deviceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/public/venues/{slug}/tables/{code}": {
             "get": {
                 "produces": [
@@ -3514,6 +5625,53 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/venues/{slug}/tables/{code}/orders": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Order from a table",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "venue slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "table public code",
+                        "name": "code",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "order",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.guestOrderRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/roles": {
             "get": {
                 "security": [
@@ -3561,6 +5719,531 @@ const docTemplate = `{
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/internal_handler.createRoleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/assignments": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Assign staff to a shift",
+                "parameters": [
+                    {
+                        "description": "assignment",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.assignShiftRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/assignments/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Remove a shift assignment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "assignment id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "first day no longer worked",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/assignments/{id}/exception": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Undo a day's change",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "assignment id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "the changed day",
+                        "name": "date",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/attendance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Shift attendance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "first date, default 30 days ago",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "last date, default today",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/copy-week": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Copy a week of the roster",
+                "parameters": [
+                    {
+                        "description": "weeks",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.copyWeekRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/exceptions": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Change one day of a shift",
+                "parameters": [
+                    {
+                        "description": "change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.shiftExceptionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/people/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "A staff member's shifts",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/roster": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Weekly shift roster",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "any date in the week, YYYY-MM-DD",
+                        "name": "week",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/settings": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Save shift settings",
+                "parameters": [
+                    {
+                        "description": "settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.shiftSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/templates": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Create a shift",
+                "parameters": [
+                    {
+                        "description": "shift",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.shiftTemplateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/shifts/templates/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Update a shift",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "shift id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "shift",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.shiftTemplateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "shifts"
+                ],
+                "summary": "Delete a shift",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "shift id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/starter/{kind}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "starter"
+                ],
+                "summary": "Suggested rows for an empty list",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "menu_categories, stations or tables",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "starter"
+                ],
+                "summary": "Fill an empty list with suggested rows",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "menu_categories, stations or tables",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "chosen rows",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.starterRequest"
                         }
                     }
                 ],
@@ -3627,6 +6310,30 @@ const docTemplate = `{
                 "responses": {
                     "201": {
                         "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/stations/staff-options": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stations"
+                ],
+                "summary": "People who can work at a station",
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
                         }
@@ -3710,6 +6417,51 @@ const docTemplate = `{
                 }
             }
         },
+        "/stations/{id}/staff": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stations"
+                ],
+                "summary": "Assign staff to a station",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "station id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "user ids",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.stationStaffRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/subscription": {
             "get": {
                 "security": [
@@ -3724,6 +6476,237 @@ const docTemplate = `{
                     "subscription"
                 ],
                 "summary": "Get my venue's subscription and entitlements",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/checkout": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "Start paying for a plan",
+                "parameters": [
+                    {
+                        "description": "plan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.checkoutRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/payments": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "List plan payments",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/payments/{id}/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "Confirm a plan payment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "payment id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "method",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.confirmPaymentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/plans": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "List plans",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/quote": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "Price a plan change",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "plan key",
+                        "name": "package_key",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "monthly or annual",
+                        "name": "billing_cycle",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/scheduled-change": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "Schedule a downgrade",
+                "parameters": [
+                    {
+                        "description": "plan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.planRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "subscription"
+                ],
+                "summary": "Cancel a scheduled downgrade",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -4003,7 +6986,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "ticket status",
+                        "description": "ticket statuses, comma separated",
                         "name": "status",
                         "in": "query"
                     },
@@ -4069,6 +7052,51 @@ const docTemplate = `{
                 }
             }
         },
+        "/tickets/{id}/station": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "orders"
+                ],
+                "summary": "Move a ticket to a station",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ticket id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "station",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.ticketStationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/tickets/{id}/status": {
             "patch": {
                 "security": [
@@ -4114,6 +7142,42 @@ const docTemplate = `{
                 }
             }
         },
+        "/uploads/images": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "uploads"
+                ],
+                "summary": "Upload a dish image (JPEG, PNG or WebP, up to 5 MB)",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "image",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/users": {
             "get": {
                 "security": [
@@ -4128,6 +7192,14 @@ const docTemplate = `{
                     "users"
                 ],
                 "summary": "List staff users",
+                "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "include removed accounts",
+                        "name": "removed",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -4175,6 +7247,37 @@ const docTemplate = `{
             }
         },
         "/users/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Get a staff user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
             "delete": {
                 "security": [
                     {
@@ -4188,6 +7291,148 @@ const docTemplate = `{
                     "users"
                 ],
                 "summary": "Remove a staff user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Update a staff user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "changes",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateStaffRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/logout": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Sign a staff user out everywhere",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/resend-invite": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Send a staff invitation again",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/restore": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Restore a staff user",
                 "parameters": [
                     {
                         "type": "string",
@@ -4302,6 +7547,7 @@ const docTemplate = `{
                 "staff",
                 "remote_order",
                 "reservations",
+                "shifts",
                 "dedicated_instance"
             ],
             "x-enum-varnames": [
@@ -4316,6 +7562,7 @@ const docTemplate = `{
                 "FeatureStaff",
                 "FeatureRemoteOrder",
                 "FeatureReservations",
+                "FeatureShifts",
                 "FeatureDedicated"
             ]
         },
@@ -4377,6 +7624,46 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.assignShiftRequest": {
+            "type": "object",
+            "required": [
+                "template_id",
+                "user_ids"
+            ],
+            "properties": {
+                "dates": {
+                    "type": "array",
+                    "maxItems": 62,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "days": {
+                    "type": "array",
+                    "maxItems": 7,
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "start_date": {
+                    "type": "string"
+                },
+                "template_id": {
+                    "type": "string"
+                },
+                "user_ids": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "internal_handler.autoDiscountRequest": {
             "type": "object",
             "properties": {
@@ -4433,6 +7720,23 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.changeEmailRequest": {
+            "type": "object",
+            "required": [
+                "new_email",
+                "password"
+            ],
+            "properties": {
+                "new_email": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "password": {
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
         "internal_handler.changePasswordRequest": {
             "type": "object",
             "required": [
@@ -4447,6 +7751,70 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 200,
                     "minLength": 8
+                }
+            }
+        },
+        "internal_handler.checkoutRequest": {
+            "type": "object",
+            "required": [
+                "billing_cycle",
+                "idempotency_key",
+                "package_key"
+            ],
+            "properties": {
+                "billing_cycle": {
+                    "type": "string",
+                    "enum": [
+                        "monthly",
+                        "annual"
+                    ]
+                },
+                "idempotency_key": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 8
+                },
+                "package_key": {
+                    "type": "string",
+                    "maxLength": 80
+                }
+            }
+        },
+        "internal_handler.confirmPaymentRequest": {
+            "type": "object",
+            "required": [
+                "method"
+            ],
+            "properties": {
+                "method": {
+                    "type": "string",
+                    "enum": [
+                        "mobile_money",
+                        "card"
+                    ]
+                },
+                "simulate": {
+                    "description": "Simulate is read by the test provider only.",
+                    "type": "string",
+                    "enum": [
+                        "approve",
+                        "decline"
+                    ]
+                }
+            }
+        },
+        "internal_handler.copyWeekRequest": {
+            "type": "object",
+            "required": [
+                "from_week",
+                "to_week"
+            ],
+            "properties": {
+                "from_week": {
+                    "type": "string"
+                },
+                "to_week": {
+                    "type": "string"
                 }
             }
         },
@@ -4496,6 +7864,18 @@ const docTemplate = `{
                 "type"
             ],
             "properties": {
+                "client_key": {
+                    "description": "ClientKey makes a retried request return the first order.",
+                    "type": "string"
+                },
+                "drinks_timing": {
+                    "description": "DrinksTiming answers \"drinks now, or with the food?\". Empty means now.",
+                    "type": "string",
+                    "enum": [
+                        "immediate",
+                        "with_order"
+                    ]
+                },
                 "guest_name": {
                     "type": "string",
                     "maxLength": 160
@@ -4506,6 +7886,7 @@ const docTemplate = `{
                 },
                 "lines": {
                     "type": "array",
+                    "maxItems": 200,
                     "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/internal_handler.orderLineRequest"
@@ -4514,6 +7895,10 @@ const docTemplate = `{
                 "notes": {
                     "type": "string",
                     "maxLength": 1000
+                },
+                "pay_first": {
+                    "description": "PayFirst keeps the order from the kitchen and bar until its bill is paid.",
+                    "type": "boolean"
                 },
                 "table_id": {
                     "type": "string"
@@ -4559,7 +7944,8 @@ const docTemplate = `{
             ],
             "properties": {
                 "email": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 200
                 },
                 "first_name": {
                     "type": "string",
@@ -4571,6 +7957,7 @@ const docTemplate = `{
                 },
                 "role_ids": {
                     "type": "array",
+                    "maxItems": 20,
                     "items": {
                         "type": "string"
                     }
@@ -4581,7 +7968,8 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "owner_email",
-                "venue_name"
+                "venue_name",
+                "venue_type"
             ],
             "properties": {
                 "first_name": {
@@ -4602,12 +7990,61 @@ const docTemplate = `{
                 },
                 "venue_type": {
                     "type": "string",
+                    "maxLength": 40
+                }
+            }
+        },
+        "internal_handler.deleteAccountRequest": {
+            "type": "object",
+            "required": [
+                "password"
+            ],
+            "properties": {
+                "code": {
+                    "description": "required when MFA is on",
+                    "type": "string",
+                    "maxLength": 40
+                },
+                "password": {
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
+        "internal_handler.deleteVenueRequest": {
+            "type": "object",
+            "required": [
+                "confirm_name",
+                "password"
+            ],
+            "properties": {
+                "confirm_name": {
+                    "type": "string",
+                    "maxLength": 120
+                },
+                "password": {
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
+        "internal_handler.deviceRequest": {
+            "type": "object",
+            "required": [
+                "platform",
+                "token"
+            ],
+            "properties": {
+                "platform": {
+                    "type": "string",
                     "enum": [
-                        "restaurant",
-                        "bar",
-                        "cafe",
-                        "hybrid"
+                        "ios",
+                        "android"
                     ]
+                },
+                "token": {
+                    "type": "string",
+                    "maxLength": 100
                 }
             }
         },
@@ -4623,6 +8060,76 @@ const docTemplate = `{
                 },
                 "venue_slug": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.guestOrderLine": {
+            "type": "object",
+            "required": [
+                "menu_item_id",
+                "quantity"
+            ],
+            "properties": {
+                "menu_item_id": {
+                    "type": "string"
+                },
+                "modifier_ids": {
+                    "type": "array",
+                    "maxItems": 30,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "notes": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "quantity": {
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "variant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.guestOrderRequest": {
+            "type": "object",
+            "required": [
+                "guest_name",
+                "lines"
+            ],
+            "properties": {
+                "client_key": {
+                    "type": "string"
+                },
+                "drinks_timing": {
+                    "type": "string",
+                    "enum": [
+                        "immediate",
+                        "with_order"
+                    ]
+                },
+                "guest_name": {
+                    "type": "string",
+                    "maxLength": 80
+                },
+                "guest_phone": {
+                    "type": "string",
+                    "maxLength": 40
+                },
+                "lines": {
+                    "type": "array",
+                    "maxItems": 30,
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.guestOrderLine"
+                    }
+                },
+                "notes": {
+                    "type": "string",
+                    "maxLength": 300
                 }
             }
         },
@@ -4652,6 +8159,35 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.inviteAdminRequest": {
+            "type": "object",
+            "required": [
+                "email",
+                "name"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string",
+                    "maxLength": 254
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 2
+                }
+            }
+        },
+        "internal_handler.itemAvailabilityRequest": {
+            "type": "object",
+            "required": [
+                "available"
+            ],
+            "properties": {
+                "available": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.itemRequest": {
             "type": "object",
             "required": [
@@ -4661,6 +8197,7 @@ const docTemplate = `{
             "properties": {
                 "allergens": {
                     "type": "array",
+                    "maxItems": 30,
                     "items": {
                         "type": "string"
                     }
@@ -4680,12 +8217,14 @@ const docTemplate = `{
                 },
                 "dietary_tags": {
                     "type": "array",
+                    "maxItems": 30,
                     "items": {
                         "type": "string"
                     }
                 },
                 "image_url": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 2048
                 },
                 "modifier_groups": {
                     "type": "array",
@@ -4702,7 +8241,8 @@ const docTemplate = `{
                     "minimum": 0
                 },
                 "price_cents": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "sort_order": {
                     "type": "integer"
@@ -4750,6 +8290,19 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.lockUserRequest": {
+            "type": "object",
+            "required": [
+                "minutes"
+            ],
+            "properties": {
+                "minutes": {
+                    "type": "integer",
+                    "maximum": 525600,
+                    "minimum": 1
+                }
+            }
+        },
         "internal_handler.loginRequest": {
             "type": "object",
             "required": [
@@ -4769,6 +8322,22 @@ const docTemplate = `{
                 },
                 "venue_slug": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.markReadRequest": {
+            "type": "object",
+            "required": [
+                "ids"
+            ],
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -4850,7 +8419,8 @@ const docTemplate = `{
                     "maxLength": 120
                 },
                 "price_cents": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "sort_order": {
                     "type": "integer"
@@ -4936,6 +8506,7 @@ const docTemplate = `{
                 },
                 "quantity": {
                     "type": "integer",
+                    "maximum": 999,
                     "minimum": 1
                 },
                 "variant_id": {
@@ -5054,6 +8625,26 @@ const docTemplate = `{
                 "reference": {
                     "type": "string",
                     "maxLength": 200
+                }
+            }
+        },
+        "internal_handler.planRequest": {
+            "type": "object",
+            "required": [
+                "billing_cycle",
+                "package_key"
+            ],
+            "properties": {
+                "billing_cycle": {
+                    "type": "string",
+                    "enum": [
+                        "monthly",
+                        "annual"
+                    ]
+                },
+                "package_key": {
+                    "type": "string",
+                    "maxLength": 80
                 }
             }
         },
@@ -5235,6 +8826,18 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.removeDeviceRequest": {
+            "type": "object",
+            "required": [
+                "token"
+            ],
+            "properties": {
+                "token": {
+                    "type": "string",
+                    "maxLength": 100
+                }
+            }
+        },
         "internal_handler.resetPasswordRequest": {
             "type": "object",
             "required": [
@@ -5293,6 +8896,24 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.setPasswordRequest": {
+            "type": "object",
+            "required": [
+                "new_password",
+                "token"
+            ],
+            "properties": {
+                "new_password": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 8
+                },
+                "token": {
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
         "internal_handler.setUserStatusRequest": {
             "type": "object",
             "required": [
@@ -5321,6 +8942,179 @@ const docTemplate = `{
                         "suspended",
                         "closed"
                     ]
+                }
+            }
+        },
+        "internal_handler.shiftDayRequest": {
+            "type": "object",
+            "required": [
+                "assignment_id",
+                "date"
+            ],
+            "properties": {
+                "assignment_id": {
+                    "type": "string"
+                },
+                "date": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.shiftExceptionRequest": {
+            "type": "object",
+            "required": [
+                "assignment_id",
+                "date",
+                "kind"
+            ],
+            "properties": {
+                "assignment_id": {
+                    "type": "string"
+                },
+                "date": {
+                    "type": "string"
+                },
+                "in_return": {
+                    "$ref": "#/definitions/internal_handler.shiftDayRequest"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "swap"
+                    ]
+                },
+                "note": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.shiftSettingsRequest": {
+            "type": "object",
+            "required": [
+                "timezone"
+            ],
+            "properties": {
+                "timezone": {
+                    "type": "string",
+                    "maxLength": 64
+                }
+            }
+        },
+        "internal_handler.shiftTemplateRequest": {
+            "type": "object",
+            "required": [
+                "color",
+                "days",
+                "end_minute",
+                "name",
+                "start_minute"
+            ],
+            "properties": {
+                "break_minutes": {
+                    "type": "integer",
+                    "maximum": 720,
+                    "minimum": 0
+                },
+                "color": {
+                    "type": "string",
+                    "maxLength": 20
+                },
+                "days": {
+                    "type": "array",
+                    "maxItems": 7,
+                    "minItems": 1,
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "end_minute": {
+                    "type": "integer",
+                    "maximum": 1439,
+                    "minimum": 0
+                },
+                "min_staff": {
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 2
+                },
+                "start_minute": {
+                    "type": "integer",
+                    "maximum": 1439,
+                    "minimum": 0
+                },
+                "takes_orders": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.starterDishPickRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name"
+            ],
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "maxLength": 60
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 160
+                },
+                "price_cents": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "internal_handler.starterPickRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.starterDishPickRequest"
+                    }
+                },
+                "key": {
+                    "type": "string",
+                    "maxLength": 60
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 120
+                }
+            }
+        },
+        "internal_handler.starterRequest": {
+            "type": "object",
+            "required": [
+                "rows"
+            ],
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.starterPickRequest"
+                    }
                 }
             }
         },
@@ -5372,12 +9166,38 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.stationStaffRequest": {
+            "type": "object",
+            "properties": {
+                "user_ids": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.suspendRequest": {
+            "type": "object",
+            "required": [
+                "suspended"
+            ],
+            "properties": {
+                "suspended": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.tableRequest": {
             "type": "object",
             "required": [
                 "label"
             ],
             "properties": {
+                "active": {
+                    "type": "boolean"
+                },
                 "kind": {
                     "type": "string",
                     "enum": [
@@ -5391,6 +9211,7 @@ const docTemplate = `{
                 },
                 "seats": {
                     "type": "integer",
+                    "maximum": 1000,
                     "minimum": 0
                 },
                 "zone": {
@@ -5418,6 +9239,17 @@ const docTemplate = `{
                         "bill_requested",
                         "out_of_service"
                     ]
+                }
+            }
+        },
+        "internal_handler.ticketStationRequest": {
+            "type": "object",
+            "required": [
+                "station_id"
+            ],
+            "properties": {
+                "station_id": {
+                    "type": "string"
                 }
             }
         },
@@ -5452,6 +9284,143 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.updateMeRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 2
+                }
+            }
+        },
+        "internal_handler.updateProfileRequest": {
+            "type": "object",
+            "required": [
+                "first_name"
+            ],
+            "properties": {
+                "first_name": {
+                    "type": "string",
+                    "maxLength": 80
+                },
+                "last_name": {
+                    "type": "string",
+                    "maxLength": 80
+                }
+            }
+        },
+        "internal_handler.updateRoleRequest": {
+            "type": "object",
+            "required": [
+                "permissions"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "permissions": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.updateSettingsRequest": {
+            "type": "object",
+            "properties": {
+                "brand_name": {
+                    "type": "string",
+                    "maxLength": 60
+                },
+                "brand_tagline": {
+                    "type": "string",
+                    "maxLength": 120
+                },
+                "brand_website": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "lockout_minutes": {
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1
+                },
+                "lockout_threshold": {
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 3
+                },
+                "maintenance_message": {
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "support_email": {
+                    "type": "string",
+                    "maxLength": 254
+                }
+            }
+        },
+        "internal_handler.updateStaffRequest": {
+            "type": "object",
+            "properties": {
+                "first_name": {
+                    "type": "string",
+                    "maxLength": 80
+                },
+                "last_name": {
+                    "type": "string",
+                    "maxLength": 80
+                },
+                "role_ids": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.updateUserNameRequest": {
+            "type": "object",
+            "required": [
+                "first_name"
+            ],
+            "properties": {
+                "first_name": {
+                    "type": "string",
+                    "maxLength": 80
+                },
+                "last_name": {
+                    "type": "string",
+                    "maxLength": 80
+                }
+            }
+        },
+        "internal_handler.updateVenueRequest": {
+            "type": "object",
+            "required": [
+                "name",
+                "venue_type"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 2
+                },
+                "venue_type": {
+                    "type": "string",
+                    "maxLength": 40
+                }
+            }
+        },
         "internal_handler.variantRequest": {
             "type": "object",
             "required": [
@@ -5463,10 +9432,38 @@ const docTemplate = `{
                     "maxLength": 120
                 },
                 "price_cents": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "sort_order": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_handler.venueTypeRequest": {
+            "type": "object",
+            "required": [
+                "active",
+                "icon",
+                "name"
+            ],
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "icon": {
+                    "type": "string",
+                    "maxLength": 40
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 2
+                },
+                "sort_order": {
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 0
                 }
             }
         },

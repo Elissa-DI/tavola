@@ -65,6 +65,65 @@ type UserRepository interface {
 	// ActivateInvited turns an invited account active. Any other status is left
 	// alone, so it can never undo a suspension.
 	ActivateInvited(ctx context.Context, id uuid.UUID) error
+
+	// ListStaff returns the venue's people with roles and shift state. Removed
+	// accounts are included only when asked for.
+	ListStaff(ctx context.Context, venueID uuid.UUID, withRemoved bool) ([]domain.StaffProfile, error)
+	// GetStaff returns one person, removed or not.
+	GetStaff(ctx context.Context, venueID, id uuid.UUID) (*domain.StaffProfile, error)
+	// GetStaffByEmail finds a person by email, removed or not.
+	GetStaffByEmail(ctx context.Context, venueID uuid.UUID, email string) (*domain.StaffProfile, error)
+	// ReplaceRoles makes roleIDs the user's only roles. Call it inside a Tx.
+	ReplaceRoles(ctx context.Context, userID uuid.UUID, roleIDs []uuid.UUID) error
+	// Restore brings a removed account back with the given status.
+	Restore(ctx context.Context, venueID, id uuid.UUID, status domain.UserStatus) error
+	// ExpireTokens makes the user's devices refresh before their next request, so
+	// access tokens issued with their old permissions stop working at once.
+	ExpireTokens(ctx context.Context, id uuid.UUID) error
+	// StaffActivity returns the latest changes a person made.
+	StaffActivity(ctx context.Context, venueID, userID uuid.UUID, limit int) ([]domain.StaffActivity, error)
+}
+
+// ShiftRepository persists shift templates, who is assigned to them, per-day
+// exceptions and attendance. All reads are tenant-scoped.
+type ShiftRepository interface {
+	// Lock serialises roster edits and activation for one venue until the
+	// surrounding Tx ends.
+	Lock(ctx context.Context, venueID uuid.UUID) error
+	// VenuesSwitchedOn lists active venues with shifts and staff turned on. The
+	// plan is checked separately.
+	VenuesSwitchedOn(ctx context.Context) ([]uuid.UUID, error)
+
+	Timezone(ctx context.Context, venueID uuid.UUID) (string, error)
+	SetTimezone(ctx context.Context, venueID uuid.UUID, name string) error
+
+	// ListTemplates includes deleted templates, which past weeks still refer to.
+	ListTemplates(ctx context.Context, venueID uuid.UUID) ([]domain.ShiftTemplate, error)
+	CreateTemplate(ctx context.Context, t *domain.ShiftTemplate) error
+	UpdateTemplate(ctx context.Context, t *domain.ShiftTemplate) error
+	DeleteTemplate(ctx context.Context, venueID, id uuid.UUID) error
+
+	// ListAssignments returns assignments still running on or after from.
+	ListAssignments(ctx context.Context, venueID uuid.UUID, from domain.Day) ([]domain.ShiftAssignment, error)
+	CreateAssignment(ctx context.Context, a *domain.ShiftAssignment) error
+	EndAssignment(ctx context.Context, venueID, id uuid.UUID, last domain.Day) error
+	DeleteAssignment(ctx context.Context, venueID, id uuid.UUID) error
+
+	ListExceptions(ctx context.Context, venueID uuid.UUID, from domain.Day) ([]domain.ShiftException, error)
+	// PutException replaces any exception already on that day.
+	PutException(ctx context.Context, e *domain.ShiftException) error
+	DeleteException(ctx context.Context, venueID, assignmentID uuid.UUID, date domain.Day) error
+
+	// ListPeople returns the venue's staff, disabled included, removed not.
+	ListPeople(ctx context.Context, venueID uuid.UUID) ([]domain.ShiftPerson, error)
+
+	// AttendanceToSync returns open records plus every record since a date.
+	AttendanceToSync(ctx context.Context, venueID uuid.UUID, since domain.Day) ([]domain.ShiftAttendance, error)
+	// ListAttendance returns records between two dates, newest first, for one
+	// person or for everybody when userID is nil.
+	ListAttendance(ctx context.Context, venueID uuid.UUID, from, to domain.Day, userID *uuid.UUID) ([]domain.ShiftAttendance, error)
+	CreateAttendance(ctx context.Context, a *domain.ShiftAttendance) error
+	UpdateAttendance(ctx context.Context, a *domain.ShiftAttendance) error
 }
 
 // MFARecoveryRepository persists one-time MFA recovery codes (hashed).
@@ -165,6 +224,9 @@ type NotificationRepository interface {
 	InsertInApp(ctx context.Context, n *domain.InAppNotification) error
 	ListInApp(ctx context.Context, venueID, userID uuid.UUID, limit int) ([]domain.InAppNotification, error)
 	MarkInAppRead(ctx context.Context, venueID, userID, id uuid.UUID) error
+	// MarkInAppReadMany marks the unread ones among ids that belong to the user, and
+	// returns how many there were.
+	MarkInAppReadMany(ctx context.Context, venueID, userID uuid.UUID, ids []uuid.UUID) (int, error)
 }
 
 // StationRepository persists service stations (tenant-scoped).
@@ -174,6 +236,23 @@ type StationRepository interface {
 	ListByVenue(ctx context.Context, venueID uuid.UUID) ([]domain.Station, error)
 	Update(ctx context.Context, s *domain.Station) error
 	SoftDelete(ctx context.Context, venueID, id uuid.UUID) error
+
+	// SetStaff replaces the people assigned to a station.
+	SetStaff(ctx context.Context, venueID, stationID uuid.UUID, userIDs []uuid.UUID) error
+	// ListStaff returns the active people assigned to each station of the venue.
+	ListStaff(ctx context.Context, venueID uuid.UUID) (map[uuid.UUID][]domain.StationStaff, error)
+	// ListEligibleStaff returns the active users who can open the station board
+	// and update tickets.
+	ListEligibleStaff(ctx context.Context, venueID uuid.UUID) ([]domain.StationStaff, error)
+	// ListForWorker returns the active stations a user works: the ones they are
+	// assigned to, plus unstaffed stations matching their Kitchen or Bar role.
+	ListForWorker(ctx context.Context, venueID, userID uuid.UUID) ([]domain.Station, error)
+	// WorkersFor is the reverse: the active users who work a station.
+	WorkersFor(ctx context.Context, venueID, stationID uuid.UUID) ([]uuid.UUID, error)
+	// Managers returns the active users who may manage stations (Owner, Manager).
+	Managers(ctx context.Context, venueID uuid.UUID) ([]uuid.UUID, error)
+	// HasLiveTickets reports whether a station still has work in progress.
+	HasLiveTickets(ctx context.Context, venueID, stationID uuid.UUID) (bool, error)
 }
 
 // MenuRepository persists the menu aggregate: categories, items, and an item's
@@ -192,6 +271,8 @@ type MenuRepository interface {
 	ListItems(ctx context.Context, venueID uuid.UUID) ([]domain.MenuItem, error)
 	UpdateItem(ctx context.Context, i *domain.MenuItem) error
 	SoftDeleteItem(ctx context.Context, venueID, id uuid.UUID) error
+	SetItemAvailable(ctx context.Context, venueID, id uuid.UUID, available bool) error
+	CountItemsInCategory(ctx context.Context, venueID, categoryID uuid.UUID) (int, error)
 
 	// Variants (replace-all for an item).
 	ReplaceVariants(ctx context.Context, itemID uuid.UUID, vs []domain.MenuVariant) error
@@ -228,9 +309,18 @@ type OrderFilter struct {
 
 // TicketFilter narrows a ticket listing (station board / dispatch views).
 type TicketFilter struct {
-	Status    domain.TicketStatus
-	StationID *uuid.UUID
-	WaiterID  *uuid.UUID
+	Statuses   []domain.TicketStatus
+	StationIDs []uuid.UUID // any of these
+	WaiterID   *uuid.UUID
+	// ReadySince hides ready tickets older than this, so a forgotten one does
+	// not sit on a board for ever.
+	ReadySince *time.Time
+}
+
+// OrderRef points at one order of one venue.
+type OrderRef struct {
+	VenueID uuid.UUID
+	OrderID uuid.UUID
 }
 
 // OrderRepository persists orders, their snapshotted line items, and the station
@@ -241,6 +331,35 @@ type OrderRepository interface {
 	GetOrder(ctx context.Context, venueID, id uuid.UUID) (*domain.Order, error)
 	ListOrders(ctx context.Context, venueID uuid.UUID, f OrderFilter) ([]domain.Order, error)
 	UpdateOrder(ctx context.Context, o *domain.Order) error
+	// LockOrder serializes changes to one order until the transaction ends.
+	LockOrder(ctx context.Context, venueID, id uuid.UUID) error
+	// OpenBillNumber returns the number of the order's invoice that is neither
+	// void nor refunded, or "" when there is none.
+	OpenBillNumber(ctx context.Context, venueID, orderID uuid.UUID) (string, error)
+	GetOrderByClientKey(ctx context.Context, venueID uuid.UUID, key string) (*domain.Order, error)
+	GetOrderByPublicToken(ctx context.Context, venueID uuid.UUID, token string) (*domain.Order, error)
+	// CountUnstartedGuestOrders counts guest orders of a table no station has
+	// touched yet, to cap what one table can queue up.
+	CountUnstartedGuestOrders(ctx context.Context, venueID, tableID uuid.UUID) (int, error)
+
+	// OccupyTable marks an order's table as ordering.
+	OccupyTable(ctx context.Context, venueID, tableID uuid.UUID) error
+	// SeatTable moves a table from ordering to seated once nothing is on its way.
+	SeatTable(ctx context.Context, venueID, tableID uuid.UUID) error
+	// ReleaseTableIfIdle frees an occupied table unless another live order is on
+	// it. Call it inside the transaction that ended an order.
+	ReleaseTableIfIdle(ctx context.Context, venueID, tableID uuid.UUID) error
+
+	// ListOrdersAwaitingWaiter returns orders with a ready ticket nobody is
+	// delivering. A nil venue means every venue.
+	ListOrdersAwaitingWaiter(ctx context.Context, venueID *uuid.UUID, readySince time.Time) ([]OrderRef, error)
+	// ReleaseOffShiftTickets takes undelivered tickets away from waiters who are
+	// no longer on shift and returns the orders affected.
+	ReleaseOffShiftTickets(ctx context.Context, venueID *uuid.UUID) ([]OrderRef, error)
+	// ListOverdueTickets returns delivered-looking tickets: assigned before the
+	// cutoff and never tapped "served".
+	ListOverdueTickets(ctx context.Context, assignedBefore time.Time) ([]domain.Ticket, error)
+	SetTicketStation(ctx context.Context, venueID, ticketID, stationID uuid.UUID) error
 
 	CreateTicket(ctx context.Context, t *domain.Ticket) error
 	GetTicket(ctx context.Context, venueID, id uuid.UUID) (*domain.Ticket, error)
@@ -249,8 +368,9 @@ type OrderRepository interface {
 	UpdateTicket(ctx context.Context, t *domain.Ticket) error
 
 	CreateOrderItem(ctx context.Context, i *domain.OrderItem) error
+	// ListItemsByOrder returns the lines a guest pays for: lines of cancelled
+	// tickets are left out.
 	ListItemsByOrder(ctx context.Context, orderID uuid.UUID) ([]domain.OrderItem, error)
-	ListItemsByTicket(ctx context.Context, ticketID uuid.UUID) ([]domain.OrderItem, error)
 }
 
 // WaiterRepository tracks per-venue waiter availability and supports fair
@@ -258,10 +378,11 @@ type OrderRepository interface {
 type WaiterRepository interface {
 	SetAvailability(ctx context.Context, venueID, userID uuid.UUID, available bool) error
 	GetAvailability(ctx context.Context, venueID, userID uuid.UUID) (bool, error)
-	// LeastLoadedAvailable returns the available waiter in the venue with the
-	// fewest active (assigned, not yet served/cancelled) tickets, or nil if none
-	// are available. active-ticket counts are computed from the tickets table.
-	LeastLoadedAvailable(ctx context.Context, venueID uuid.UUID) (*uuid.UUID, error)
+	// PickWaiter returns the on-shift waiter with the least undelivered work.
+	// Without one it returns whoever placed the order at placedAt, then a manager
+	// on shift, then nil. mate always wins when available: they are already
+	// collecting something for the same order.
+	PickWaiter(ctx context.Context, venueID uuid.UUID, mate, placedBy *uuid.UUID, placedAt time.Time) (*uuid.UUID, error)
 }
 
 // InvoiceFilter narrows an invoice listing. Zero values mean "no filter".
@@ -279,6 +400,9 @@ type InvoiceRepository interface {
 
 	CreateInvoice(ctx context.Context, inv *domain.Invoice) error
 	GetInvoice(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error)
+	// LockInvoice reads the invoice and holds it until the surrounding Tx ends.
+	// Anything that reads an invoice and then writes it back must start here.
+	LockInvoice(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error)
 	// GetActiveByOrder returns the order's non-void invoice, or ErrNotFound.
 	GetActiveByOrder(ctx context.Context, venueID, orderID uuid.UUID) (*domain.Invoice, error)
 	ListInvoices(ctx context.Context, venueID uuid.UUID, f InvoiceFilter) ([]domain.Invoice, error)
@@ -400,4 +524,10 @@ type WaiterCallRepository interface {
 	// ListForWaiter returns a waiter's active calls (pending/acknowledged).
 	ListForWaiter(ctx context.Context, venueID, waiterID uuid.UUID) ([]domain.WaiterCall, error)
 	SetStatus(ctx context.Context, venueID, id uuid.UUID, status domain.WaiterCallStatus, at time.Time) error
+	// Assign gives a waiting call to a waiter; false when it is no longer waiting.
+	Assign(ctx context.Context, id, waiterID uuid.UUID) (bool, error)
+	// ReleaseOffShift returns unresolved calls of off-shift waiters to waiting.
+	ReleaseOffShift(ctx context.Context, venueID *uuid.UUID) error
+	// ListWaiting returns recent calls nobody has been sent to.
+	ListWaiting(ctx context.Context, venueID *uuid.UUID, since time.Time) ([]domain.WaiterCall, error)
 }

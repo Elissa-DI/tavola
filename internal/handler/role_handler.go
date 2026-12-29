@@ -42,7 +42,7 @@ type createRoleRequest struct {
 	Permissions []string `json:"permissions" validate:"omitempty,dive,required"`
 }
 
-// Create adds a custom role.
+// Create adds a custom role. It answers 403 when a permission is not the caller's own.
 // @Summary  Create a role
 // @Tags     roles
 // @Accept   json
@@ -61,13 +61,14 @@ func (h *RoleHandler) Create(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	role, err := h.roles.Create(c.Request.Context(), vid, service.CreateRoleInput{
+	actor, _ := actorUserID(c)
+	role, err := h.roles.Create(c.Request.Context(), vid, actor, service.CreateRoleInput{
 		Name:        req.Name,
 		Description: req.Description,
 		Permissions: req.Permissions,
 	})
 	if err != nil {
-		respondError(c, err)
+		respondStaffError(c, err)
 		return
 	}
 	response.Created(c, role)

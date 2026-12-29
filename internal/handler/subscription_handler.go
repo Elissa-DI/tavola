@@ -314,7 +314,7 @@ func (h *SubscriptionHandler) ToggleFeature(c *gin.Context) {
 	}
 	view, err := h.subs.ToggleModule(c.Request.Context(), vid, req.Feature, req.Enabled)
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, view)

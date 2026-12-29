@@ -2,6 +2,7 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/Elissa-DI/tavola/internal/domain"
 	"github.com/Elissa-DI/tavola/internal/service"
@@ -44,7 +45,7 @@ func (h *StationHandler) List(c *gin.Context) {
 	vid, _ := venueID(c)
 	out, err := h.stations.List(c.Request.Context(), vid)
 	if err != nil {
-		respondError(c, err)
+		respondOrderError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"stations": out})
@@ -67,7 +68,7 @@ func (h *StationHandler) Create(c *gin.Context) {
 	vid, _ := venueID(c)
 	st, err := h.stations.Create(c.Request.Context(), vid, req.toInput())
 	if err != nil {
-		respondError(c, err)
+		respondOrderError(c, err)
 		return
 	}
 	response.Created(c, st)
@@ -95,7 +96,7 @@ func (h *StationHandler) Update(c *gin.Context) {
 	vid, _ := venueID(c)
 	st, err := h.stations.Update(c.Request.Context(), vid, id, req.toInput())
 	if err != nil {
-		respondError(c, err)
+		respondOrderError(c, err)
 		return
 	}
 	response.OK(c, st)
@@ -116,8 +117,61 @@ func (h *StationHandler) Delete(c *gin.Context) {
 	}
 	vid, _ := venueID(c)
 	if err := h.stations.Delete(c.Request.Context(), vid, id); err != nil {
-		respondError(c, err)
+		respondOrderError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"deleted": true})
+}
+
+type stationStaffRequest struct {
+	UserIDs []string `json:"user_ids" validate:"max=200,dive,uuid"`
+}
+
+// StaffOptions lists the people who can be assigned to a station.
+// @Summary  People who can work at a station
+// @Tags     stations
+// @Produce  json
+// @Security BearerAuth
+// @Success  200 {object} response.Response
+// @Router   /stations/staff-options [get]
+func (h *StationHandler) StaffOptions(c *gin.Context) {
+	vid, _ := venueID(c)
+	out, err := h.stations.StaffOptions(c.Request.Context(), vid)
+	if err != nil {
+		respondOrderError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"staff": out})
+}
+
+// SetStaff replaces the people assigned to a station.
+// @Summary  Assign staff to a station
+// @Tags     stations
+// @Accept   json
+// @Produce  json
+// @Security BearerAuth
+// @Param    id path string true "station id"
+// @Param    body body stationStaffRequest true "user ids"
+// @Success  200 {object} response.Response
+// @Router   /stations/{id}/staff [put]
+func (h *StationHandler) SetStaff(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req stationStaffRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(req.UserIDs))
+	for _, v := range req.UserIDs {
+		ids = append(ids, uuid.MustParse(v)) // validated above
+	}
+	vid, _ := venueID(c)
+	out, err := h.stations.SetStaff(c.Request.Context(), vid, id, ids)
+	if err != nil {
+		respondOrderError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"staff": out})
 }

@@ -69,3 +69,44 @@ func (h *NotificationHandler) MarkRead(c *gin.Context) {
 	}
 	response.OK(c, gin.H{"read": true})
 }
+
+type markReadRequest struct {
+	IDs []string `json:"ids" validate:"required,min=1,max=100,dive,uuid"`
+}
+
+// MarkManyRead marks notifications as read once the user has seen them.
+// @Summary  Mark notifications read
+// @Tags     notifications
+// @Accept   json
+// @Produce  json
+// @Security BearerAuth
+// @Param    body body markReadRequest true "1 to 100 notification ids; unknown and already read ones are ignored"
+// @Success  200 {object} response.Response
+// @Router   /me/notifications/read [post]
+func (h *NotificationHandler) MarkManyRead(c *gin.Context) {
+	vid, ok1 := venueID(c)
+	uid, ok2 := actorUserID(c)
+	if !ok1 || !ok2 {
+		response.Unauthorized(c, "no user context")
+		return
+	}
+	var req markReadRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(req.IDs))
+	for _, raw := range req.IDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			response.BadRequest(c, "invalid notification id", nil)
+			return
+		}
+		ids = append(ids, id)
+	}
+	read, err := h.notifications.MarkManyRead(c.Request.Context(), vid, uid, ids)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"read": read})
+}

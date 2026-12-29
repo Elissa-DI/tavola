@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,9 @@ func (s OrderStatus) IsTerminal() bool {
 	return s == OrderCompleted || s == OrderCancelled
 }
 
+// OrderCode is the short code people use to talk about an order, e.g. "#1F3A9C02".
+func OrderCode(id uuid.UUID) string { return "#" + strings.ToUpper(id.String()[:8]) }
+
 // Order is a single request for food/drink within a venue.
 type Order struct {
 	BaseEntity
@@ -60,10 +64,56 @@ type Order struct {
 	CancelledAt   *time.Time  `json:"cancelled_at,omitempty"`
 	CancelReason  string      `json:"cancel_reason,omitempty"`
 
+	// Source says who placed it: staff, or the guest from the table's QR page.
+	Source OrderSource `json:"source"`
+	// DrinksTiming is the answer to "drinks now, or with the food?". It sets the
+	// serve timing of the order's bar tickets.
+	DrinksTiming ServeTiming `json:"drinks_timing"`
+	// PublicToken opens the guest's tracking page. Never sent to staff clients.
+	PublicToken string `json:"-"`
+	// ClientKey is chosen by the client so that a retried request returns the
+	// first order instead of placing a second one.
+	ClientKey string `json:"-"`
+
+	// PayFirst keeps the order away from the stations until it is paid.
+	PayFirst bool `json:"pay_first"`
+	// ReleasedAt is when a pay-first order went to the stations.
+	ReleasedAt *time.Time `json:"released_at,omitempty"`
+
 	// Populated on reads.
-	Items   []OrderItem `json:"items,omitempty"`
-	Tickets []Ticket    `json:"tickets,omitempty"`
+	TableLabel    string      `json:"table_label,omitempty"`
+	CreatedByName string      `json:"created_by_name,omitempty"`
+	Bill          *OrderBill  `json:"bill,omitempty"`
+	StationNames  []string    `json:"station_names,omitempty"`
+	Items         []OrderItem `json:"items,omitempty"`
+	Tickets       []Ticket    `json:"tickets,omitempty"`
 }
+
+// AwaitingPayment reports whether the stations must not see the order yet.
+func (o Order) AwaitingPayment() bool {
+	return o.PayFirst && o.ReleasedAt == nil && !o.Status.IsTerminal()
+}
+
+// OrderBill is the order's invoice in short, for people who follow the order.
+type OrderBill struct {
+	ID     uuid.UUID     `json:"id"`
+	Number string        `json:"number"`
+	Status InvoiceStatus `json:"status"`
+}
+
+// Settled reports whether nothing is left to pay. A refunded bill counts: the
+// money was given back on purpose.
+func (b *OrderBill) Settled() bool {
+	return b != nil && (b.Status == InvoicePaid || b.Status == InvoiceRefunded)
+}
+
+// OrderSource is who placed an order.
+type OrderSource string
+
+const (
+	SourceStaff OrderSource = "staff"
+	SourceGuest OrderSource = "guest"
+)
 
 // OrderItem is one line of an order, with all menu facts snapshotted at order
 // time so later menu edits never rewrite history.
@@ -161,15 +211,116 @@ type Ticket struct {
 	ReadyAt          *time.Time   `json:"ready_at,omitempty"`
 	ServedAt         *time.Time   `json:"served_at,omitempty"`
 	CancelledAt      *time.Time   `json:"cancelled_at,omitempty"`
+	// AssignedAt is when the current waiter was given the ticket.
+	AssignedAt *time.Time `json:"assigned_at,omitempty"`
+	// WaitingNotifiedAt is set once managers were told nobody is on shift to
+	// deliver this ticket, so they are told only once.
+	WaitingNotifiedAt *time.Time `json:"-"`
+	// AutoServed is true when the scheduler closed the ticket because nobody
+	// tapped "served".
+	AutoServed bool `json:"auto_served"`
 
-	// Populated on reads.
-	Items []OrderItem `json:"items,omitempty"`
+	// Populated on reads, so boards need no lookups of their own.
+	StationName        string      `json:"station_name,omitempty"`
+	StationKind        StationKind `json:"station_kind,omitempty"`
+	AssignedWaiterName string      `json:"assigned_waiter_name,omitempty"`
+	OrderType          OrderType   `json:"order_type,omitempty"`
+	OrderSource        OrderSource `json:"order_source,omitempty"`
+	OrderNotes         string      `json:"order_notes,omitempty"`
+	GuestName          string      `json:"guest_name,omitempty"`
+	TableLabel         string      `json:"table_label,omitempty"`
+	PlacedAt           time.Time   `json:"placed_at"`
+	CreatedBy          *uuid.UUID  `json:"created_by,omitempty"`
+	CreatedByName      string      `json:"created_by_name,omitempty"`
+	Items              []OrderItem `json:"items,omitempty"`
 }
 
 // Held reports whether a ticket is ready but intentionally not yet dispatched,
 // waiting for the rest of its order to be ready.
 func (t Ticket) Held() bool {
 	return t.Status == TicketReady && t.ServeTiming == ServeWithOrder && t.AssignedWaiterID == nil
+}
+
+// Undelivered reports whether a ticket still has to reach the guest.
+func (t Ticket) Undelivered() bool {
+	return t.Status == TicketQueued || t.Status == TicketPreparing || t.Status == TicketReady
+}
+
+// DeriveOrderStatus computes an order's status from its tickets. Cancelled
+// tickets do not count; an order whose tickets are all cancelled is cancelled.
+func DeriveOrderStatus(tickets []Ticket) OrderStatus {
+	var active, ready, served, started int
+	for _, t := range tickets {
+		switch t.Status {
+		case TicketCancelled:
+			continue
+		case TicketPreparing:
+			started++
+		case TicketReady:
+			ready++
+		case TicketServed:
+			served++
+		}
+		active++
+	}
+	switch {
+	case active == 0:
+		return OrderCancelled
+	case served == active:
+		return OrderServed
+	case ready+served == active:
+		return OrderReady
+	case started+ready+served > 0:
+		return OrderInProgress
+	default:
+		return OrderOpen
+	}
+}
+
+// BillableCents is what the guest pays: every line except those of cancelled tickets.
+func BillableCents(tickets []Ticket) int64 {
+	var total int64
+	for _, t := range tickets {
+		if t.Status == TicketCancelled {
+			continue
+		}
+		for _, it := range t.Items {
+			total += it.LineTotalCents
+		}
+	}
+	return total
+}
+
+// AwaitingWaiter returns the indexes of the tickets that should have a waiter
+// but do not: ready ones, except those held for the rest of the order while
+// something is still being prepared.
+func AwaitingWaiter(tickets []Ticket) []int {
+	cooking := false
+	for _, t := range tickets {
+		if t.Status == TicketQueued || t.Status == TicketPreparing {
+			cooking = true
+		}
+	}
+	var out []int
+	for i, t := range tickets {
+		if t.Status != TicketReady || t.AssignedWaiterID != nil {
+			continue
+		}
+		if t.ServeTiming == ServeWithOrder && cooking {
+			continue
+		}
+		out = append(out, i)
+	}
+	return out
+}
+
+// ServeTimingFor applies the order's drinks choice to one ticket: only bar
+// tickets wait for the food, everything else goes out as soon as it is ready.
+func ServeTimingFor(kind StationKind, drinks ServeTiming) ServeTiming {
+	if kind == StationBar && drinks == ServeWithOrder {
+		return ServeWithOrder
+	}
+	return ServeImmediate
 }
 
 // WaiterCallStatus is the lifecycle of a guest's call for a waiter.
@@ -189,6 +340,7 @@ type WaiterCall struct {
 	TableID        *uuid.UUID       `json:"table_id,omitempty"`
 	TableLabel     string           `json:"table_label"`
 	WaiterID       *uuid.UUID       `json:"waiter_id,omitempty"`
+	WaiterName     string           `json:"waiter_name,omitempty"`
 	Note           string           `json:"note,omitempty"`
 	Status         WaiterCallStatus `json:"status"`
 	CreatedAt      time.Time        `json:"created_at"`

@@ -28,6 +28,7 @@ const (
 	FeatureStaff         Feature = "staff"
 	FeatureRemoteOrder   Feature = "remote_order"
 	FeatureReservations  Feature = "reservations"
+	FeatureShifts        Feature = "shifts"
 	// FeatureDedicated is sold in the top package and gates eligibility for an
 	// isolated (dedicated) deployment. It is platform-provisioned, so the owner
 	// cannot toggle it.
@@ -52,25 +53,29 @@ type FeatureDef struct {
 	// OwnerToggle reports whether the venue owner can switch the feature on/off
 	// once entitled (it maps to a venue Module). Platform-only features are false.
 	OwnerToggle bool `json:"owner_toggle"`
+	// Requires lists the features this one cannot work without. It counts only
+	// while every one of them is in the plan and switched on.
+	Requires []Feature `json:"requires,omitempty"`
 }
 
 // FeatureCatalog is the master inventory of everything that can be sold. It is
 // the source of truth for the admin's feature × package matrix; packages only
 // ever reference keys from here. Ordered for stable display.
 var FeatureCatalog = []FeatureDef{
-	{FeatureMenu, "Menu", "Structured menu with QR surface", "core", FeatureCore, false},
-	{FeatureTables, "Tables & spaces", "Bookable tables and rooms", "core", FeatureCore, false},
-	{FeatureOrders, "Orders & dispatch", "Orders, station tickets and waiter dispatch", "core", FeatureCore, false},
-	{FeatureInvoices, "Invoices & payments", "Bills, split payments, refunds and receipts", "core", FeatureCore, false},
+	{FeatureMenu, "Menu", "Structured menu with QR surface", "core", FeatureCore, false, nil},
+	{FeatureTables, "Tables & spaces", "Bookable tables and rooms", "core", FeatureCore, false, nil},
+	{FeatureOrders, "Orders & dispatch", "Orders, station tickets and waiter dispatch", "core", FeatureCore, false, nil},
+	{FeatureInvoices, "Invoices & payments", "Bills, split payments, refunds and receipts", "core", FeatureCore, false, nil},
 
-	{FeatureReviews, "Reviews", "Post-visit guest reviews and responses", "engagement", FeatureOptional, true},
-	{FeatureStaff, "Staff management", "Staff accounts, roles and scheduling", "operations", FeatureOptional, true},
-	{FeatureLoyalty, "Loyalty & guest lifecycle", "Points, stamps, tiers, promotions and journeys", "engagement", FeatureOptional, true},
-	{FeatureFreeAppetizer, "First-visit treat", "First-visit free-appetizer offer and codes", "engagement", FeatureOptional, true},
-	{FeatureRemoteOrder, "Remote ordering", "Ahead-of-time ordering with an ETA", "operations", FeatureOptional, true},
-	{FeatureReservations, "Reservations", "Table and room reservations", "operations", FeatureOptional, true},
-	{FeatureAIAssistant, "AI assistant", "Grounded menu chat and suggestions", "ai", FeatureOptional, true},
-	{FeatureDedicated, "Dedicated instance", "Eligibility for an isolated deployment", "infrastructure", FeatureOptional, false},
+	{FeatureReviews, "Reviews", "Post-visit guest reviews and responses", "engagement", FeatureOptional, true, nil},
+	{FeatureStaff, "Staff management", "Staff accounts and roles", "operations", FeatureOptional, true, nil},
+	{FeatureShifts, "Shift management", "Rosters that put staff on shift automatically", "operations", FeatureOptional, true, []Feature{FeatureStaff}},
+	{FeatureLoyalty, "Loyalty & guest lifecycle", "Points, stamps, tiers, promotions and journeys", "engagement", FeatureOptional, true, nil},
+	{FeatureFreeAppetizer, "First-visit treat", "First-visit free-appetizer offer and codes", "engagement", FeatureOptional, true, nil},
+	{FeatureRemoteOrder, "Remote ordering", "Ahead-of-time ordering with an ETA", "operations", FeatureOptional, true, nil},
+	{FeatureReservations, "Reservations", "Table and room reservations", "operations", FeatureOptional, true, nil},
+	{FeatureAIAssistant, "AI assistant", "Grounded menu chat and suggestions", "ai", FeatureOptional, true, nil},
+	{FeatureDedicated, "Dedicated instance", "Eligibility for an isolated deployment", "infrastructure", FeatureOptional, false, nil},
 }
 
 // FeatureByKey returns the catalog entry for a key.
@@ -197,6 +202,16 @@ type Subscription struct {
 	ProviderRef      string            `json:"provider_ref,omitempty"`
 	Grants           []Feature         `json:"grants"`
 	Revokes          []Feature         `json:"revokes"`
+
+	// The running period, and what was paid for it through checkout.
+	CurrentPeriodStart     *time.Time `json:"current_period_start,omitempty"`
+	CurrentPeriodPaidCents int64      `json:"current_period_paid_cents"`
+
+	// A downgrade that takes over when the period ends.
+	PendingPackageID    *uuid.UUID   `json:"pending_package_id,omitempty"`
+	PendingPackageKey   string       `json:"pending_package_key,omitempty"`
+	PendingBillingCycle BillingCycle `json:"pending_billing_cycle,omitempty"`
+	PendingChangeAt     *time.Time   `json:"pending_change_at,omitempty"`
 }
 
 // OptionalFeaturesActive reports whether the package's optional features apply
@@ -278,7 +293,54 @@ func ResolveEntitlements(venueID uuid.UUID, pkg *Package, sub *Subscription, now
 			feats[f] = false
 		}
 	}
+	// A feature whose requirement is missing is worth nothing on its own.
+	for _, d := range FeatureCatalog {
+		for _, need := range d.Requires {
+			if !feats[need] {
+				delete(feats, d.Key)
+			}
+		}
+	}
 	return e
+}
+
+// FeatureOn reports whether an owner-toggleable feature is usable right now: in
+// the plan, switched on, and so is everything it requires.
+func FeatureOn(e Entitlements, v Venue, f Feature) bool {
+	m, ok := f.Module()
+	if !ok || !e.Allows(f) || !v.ModuleEnabled(m) {
+		return false
+	}
+	return len(MissingRequirements(e, v, f)) == 0
+}
+
+// MissingRequirements lists the features f needs that are not usable.
+func MissingRequirements(e Entitlements, v Venue, f Feature) []FeatureDef {
+	d, _ := FeatureByKey(f)
+	var missing []FeatureDef
+	for _, need := range d.Requires {
+		if !FeatureOn(e, v, need) {
+			def, _ := FeatureByKey(need)
+			missing = append(missing, def)
+		}
+	}
+	return missing
+}
+
+// DependentsOn lists the features in use that would stop working without f.
+func DependentsOn(e Entitlements, v Venue, f Feature) []FeatureDef {
+	var out []FeatureDef
+	for _, d := range FeatureCatalog {
+		if !FeatureOn(e, v, d.Key) {
+			continue
+		}
+		for _, need := range d.Requires {
+			if need == f {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
 }
 
 // ProvisioningStatus tracks the lifecycle of a dedicated (isolated) deployment.
@@ -344,7 +406,7 @@ var DefaultPackages = []PackageSeed{
 		TierRank:     2,
 		MonthlyCents: 9900, AnnualCents: 99000,
 		Quotas:   map[string]int{"stations": 6, "staff": 25, "ai_messages_month": 0},
-		Features: []Feature{FeatureReviews, FeatureStaff, FeatureLoyalty, FeatureFreeAppetizer, FeatureRemoteOrder, FeatureReservations},
+		Features: []Feature{FeatureReviews, FeatureStaff, FeatureLoyalty, FeatureFreeAppetizer, FeatureRemoteOrder, FeatureReservations, FeatureShifts},
 	},
 	{
 		Key: "ultimate", Name: "Ultimate",
@@ -354,7 +416,7 @@ var DefaultPackages = []PackageSeed{
 		Quotas: map[string]int{}, // unlimited
 		Features: []Feature{
 			FeatureReviews, FeatureStaff, FeatureLoyalty, FeatureFreeAppetizer,
-			FeatureRemoteOrder, FeatureReservations, FeatureAIAssistant, FeatureDedicated,
+			FeatureRemoteOrder, FeatureReservations, FeatureAIAssistant, FeatureDedicated, FeatureShifts,
 		},
 	},
 }

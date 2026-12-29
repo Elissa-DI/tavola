@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
@@ -28,6 +29,7 @@ import (
 	"github.com/Elissa-DI/tavola/internal/middleware"
 	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/payment"
+	"github.com/Elissa-DI/tavola/internal/push"
 	"github.com/Elissa-DI/tavola/internal/realtime"
 	"github.com/Elissa-DI/tavola/internal/receipt"
 	"github.com/Elissa-DI/tavola/internal/repository/postgres"
@@ -37,6 +39,7 @@ import (
 	"github.com/Elissa-DI/tavola/internal/server"
 	"github.com/Elissa-DI/tavola/internal/service"
 	"github.com/Elissa-DI/tavola/internal/sms"
+	"github.com/Elissa-DI/tavola/internal/storage"
 	"github.com/Elissa-DI/tavola/pkg/crypto"
 	"github.com/Elissa-DI/tavola/pkg/jwt"
 	"github.com/Elissa-DI/tavola/pkg/logger"
@@ -99,7 +102,7 @@ func main() {
 		userRepo := postgres.NewUserRepo(store)
 		roleRepo := postgres.NewRoleRepo(store)
 		permRepo := postgres.NewPermissionRepo(store)
-		sessionRepo := postgres.NewSessionRepo(store)
+		sessionRepo := postgres.NewGatedSessionRepo(store)
 		auditRepo := postgres.NewAuditRepo(store)
 		notifRepo := postgres.NewNotificationRepo(store)
 		resetRepo := postgres.NewPasswordResetRepo(store)
@@ -120,6 +123,8 @@ func main() {
 		packageRepo := postgres.NewPackageRepo(store)
 		subscriptionRepo := postgres.NewSubscriptionRepo(store)
 		provisioningRepo := postgres.NewProvisioningRepo(store)
+		venueTypeRepo := postgres.NewVenueTypeRepo(store)
+		roleTemplateRepo := postgres.NewRoleTemplateRepo(store)
 
 		// Seed the permission catalog and the default packages (both idempotent).
 		if err := seed.Permissions(ctx, permRepo); err != nil {
@@ -142,6 +147,18 @@ func main() {
 		hub := realtime.NewHub()
 		dispatcher.SetBroadcaster(hub)
 
+		// Push notifications to phones. Phones can register while it is off, so
+		// turning it on later reaches them.
+		var pushSender service.PushSender
+		if cfg.Push.Enabled {
+			pushSender = push.NewClient(cfg.Push.URL, cfg.Push.AccessToken)
+		} else {
+			log.Warn().Msg("PUSH_ENABLED=false — phones get no push notifications")
+		}
+		pushSvc := service.NewPushService(postgres.NewPushDeviceRepo(store), pushSender)
+		defer pushSvc.Close() // after the server stopped, so queued news still goes out
+		dispatcher.SetPusher(pushSvc)
+
 		// Reusable branded email layout (header/footer from config props).
 		mailBuilder := email.NewBuilder(email.Brand{
 			Name:         cfg.Email.BrandName,
@@ -150,6 +167,10 @@ func main() {
 			Location:     cfg.Email.Location,
 			Website:      cfg.Email.Website,
 		})
+		settingsSvc := service.NewSettingsService(postgres.NewSettingsRepo(store), mailBuilder, cfg)
+		if err := settingsSvc.Refresh(ctx); err != nil {
+			log.Error().Err(err).Msg("platform settings could not be read, using the environment")
+		}
 		inviter := service.NewInviter(resetRepo, dispatcher, mailBuilder, cfg)
 
 		// Abuse protection: failed-attempt tracking + captcha verifier.
@@ -192,19 +213,59 @@ func main() {
 		} else {
 			log.Warn().Msg("no OAuth provider configured — Google/Apple sign-in is disabled")
 		}
-		venueSvc := service.NewVenueService(venueRepo, userRepo, roleRepo, store, inviter)
-		userSvc := service.NewUserService(userRepo, sessionRepo, roleRepo, venueRepo, store, inviter)
-		accountSvc := service.NewAccountService(userRepo, sessionRepo)
-		roleSvc := service.NewRoleService(roleRepo)
+		roleTemplateSvc := service.NewRoleTemplateService(roleTemplateRepo, roleRepo, venueRepo, store)
+		if err := roleTemplateSvc.Sync(ctx); err != nil {
+			log.Fatal().Err(err).Msg("role template sync failed")
+		}
+		platformAdminSvc := service.NewPlatformAdminService(platformAdminRepo, platformSessionRepo, store, dispatcher, mailBuilder, cfg)
+		venueSvc := service.NewVenueService(service.VenueDeps{
+			Venues: venueRepo, Users: userRepo, Roles: roleRepo, Types: venueTypeRepo,
+			Templates: roleTemplateRepo, Tx: store, Inviter: inviter, Admins: platformAdminSvc,
+		})
+		var shiftSvc *service.ShiftService // built below, once the entitlement resolver exists
+		userSvc := service.NewUserService(service.UserServiceDeps{
+			Users: userRepo, Sessions: sessionRepo, Roles: roleRepo, Venues: venueRepo, Waiters: waiterRepo,
+			Owners: postgres.NewPlatformUserRepo(store), Tx: store, Inviter: inviter,
+			OnAccessChanged: func(ctx context.Context, venueID uuid.UUID) error { return shiftSvc.SyncVenue(ctx, venueID) },
+		})
+		accountSvc := service.NewAccountService(service.AccountDeps{
+			Users: userRepo, Sessions: sessionRepo, Roles: roleRepo, Venues: venueRepo,
+			Accounts: postgres.NewAccountRepo(store), Owners: postgres.NewPlatformUserRepo(store), Identities: identityRepo,
+			Resets: resetRepo, Verifications: emailVerifyRepo, Tx: store,
+			Reauth: service.NewReauthenticator(userRepo, mfaVerifier, cfg), Inviter: inviter,
+			Notifier: dispatcher, Mail: mailBuilder, AppBaseURL: cfg.Auth.AppBaseURL,
+		})
+		roleSvc := service.NewRoleService(roleRepo, store)
 		notifSvc := service.NewNotificationService(notifRepo, dispatcher)
-		auditSvc := service.NewAuditService(auditRepo)
+		auditSvc := service.NewAuditService(auditRepo, jwtMgr)
+		defer auditSvc.Close() // after the server stopped, so queued entries are written
+		if err := auditSvc.NameLegacy(ctx); err != nil {
+			log.Error().Err(err).Msg("older audit entries could not be named")
+		}
 		platformAuthSvc := service.NewPlatformAuthService(platformAdminRepo, platformSessionRepo, jwtMgr, cfg)
 		reminderSvc := service.NewReminderService(userRepo, dispatcher, mailBuilder, cfg)
 		stationSvc := service.NewStationService(stationRepo)
-		menuSvc := service.NewMenuService(menuRepo, stationRepo, store)
+		// Image uploads. Without storage settings the API still runs and only the
+		// upload endpoint reports that it is unavailable.
+		var objects storage.Store
+		if cfg.Storage.Enabled() {
+			s3, serr := storage.NewS3(cfg.Storage)
+			if serr != nil {
+				log.Error().Err(serr).Msg("object storage settings are invalid — image uploads are disabled")
+			} else {
+				objects = s3
+			}
+		} else {
+			log.Warn().Msg("STORAGE_* not set — image uploads are disabled")
+		}
+		uploadSvc := service.NewUploadService(objects, postgres.NewUploadRepo(store), store, cfg.Storage.PublicURL)
+		menuRepo.UseImageURLs(uploadSvc.PublicURL)
+		menuSvc := service.NewMenuService(menuRepo, stationRepo, uploadSvc, store)
 		tableSvc := service.NewTableService(tableRepo)
-		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo, waiterRepo, waiterCallRepo, dispatcher)
-		orderSvc := service.NewOrderService(orderRepo, menuRepo, tableRepo, waiterRepo, waiterCallRepo, dispatcher, store)
+		starterSvc := service.NewStarterService(postgres.NewStarterRepo(store), venueRepo, menuSvc, stationSvc, tableSvc, store)
+		orderSvc := service.NewOrderService(orderRepo, menuRepo, tableRepo, stationRepo, waiterRepo, waiterCallRepo, dispatcher, hub, store)
+		orderSvc.SetGuestNotifier(pushSvc)
+		publicMenuSvc := service.NewPublicMenuService(venueRepo, menuRepo, tableRepo, orderRepo, orderSvc)
 
 		// Payments: a provider registry. The manual provider (cash/terminal/bank
 		// transfer) is always available and the default; an online gateway is added
@@ -233,15 +294,31 @@ func main() {
 		// Loyalty & guest lifecycle. It observes paid invoices to accrue rewards.
 		loyaltySvc := service.NewLoyaltyService(guestRepo, loyaltyRepo, invoiceRepo, venueRepo,
 			dispatcher, mailBuilder, store)
-		invoiceSvc.SetPaidObserver(loyaltySvc)
+		invoiceSvc.SetPaidObserver(service.PaidObservers{orderSvc, loyaltySvc})
 
 		// Subscriptions & control plane: the entitlement resolver is the single
 		// authoritative gate; PlanService manages the package catalog and
 		// SubscriptionService attaches venues, overrides features and tracks
 		// dedicated provisioning. Mutations invalidate the resolver's cache.
 		entitlementResolver := service.NewEntitlementResolver(packageRepo, subscriptionRepo)
+		shiftSvc = service.NewShiftService(service.ShiftDeps{
+			Shifts: postgres.NewShiftRepo(store), Waiters: waiterRepo, Venues: venueRepo,
+			Entitlements: entitlementResolver, Notifier: dispatcher, Tx: store,
+		})
 		planSvc := service.NewPlanService(packageRepo, subscriptionRepo, entitlementResolver, store)
-		subscriptionSvc := service.NewSubscriptionService(subscriptionRepo, packageRepo, venueRepo, provisioningRepo, entitlementResolver)
+		// How venues pay for their plan. Without a usable provider the rest works
+		// and staff assign plans by hand.
+		checkoutProvider, perr := payment.NewCheckoutProvider(cfg.Payment.SubscriptionProvider, cfg.SimulatedAllowed())
+		if perr != nil {
+			log.Warn().Err(perr).Str("provider", cfg.Payment.SubscriptionProvider).Msg("venues cannot pay for plans online")
+		}
+		billingSvc := service.NewBillingService(service.BillingDeps{
+			Billing: postgres.NewBillingRepo(store), Subs: subscriptionRepo, Packages: packageRepo,
+			Venues: venueRepo, Tx: store, Resolver: entitlementResolver, Notifier: dispatcher,
+			Mail: mailBuilder, Provider: checkoutProvider, Currency: cfg.Payment.Currency,
+			AppBaseURL: cfg.Auth.AppBaseURL,
+		})
+		subscriptionSvc := service.NewSubscriptionService(subscriptionRepo, packageRepo, venueRepo, provisioningRepo, entitlementResolver, billingSvc)
 
 		// Bootstrap the first platform admin from config (idempotent, no-op if
 		// one already exists or no bootstrap password is set).
@@ -251,7 +328,7 @@ func main() {
 
 		// Handlers.
 		h.Auth = handler.NewAuthHandler(authSvc, attempts, verifier, cfg.Auth.CaptchaAfter)
-		h.Verification = handler.NewVerificationHandler(verificationSvc)
+		h.Verification = handler.NewVerificationHandler(verificationSvc, accountSvc)
 		if mfaSvc != nil {
 			h.MFA = handler.NewMFAHandler(mfaSvc)
 		}
@@ -259,19 +336,33 @@ func main() {
 			h.OAuth = handler.NewOAuthHandler(oauthSvc)
 		}
 		h.Platform = handler.NewPlatformHandler(platformAuthSvc, venueSvc)
+		h.Console = handler.NewPlatformConsoleHandler(handler.PlatformConsoleDeps{
+			Users: service.NewPlatformUserService(postgres.NewPlatformUserRepo(store), userRepo, sessionRepo,
+				mfaRecoveryRepo, store, inviter),
+			Admins: platformAdminSvc, Roles: roleTemplateSvc,
+			Types:    service.NewVenueTypeService(venueTypeRepo),
+			Settings: settingsSvc, Venues: venueSvc,
+			Features: service.NewFeatureUsageService(venueRepo, packageRepo, subscriptionRepo),
+		})
+		h.Audits = handler.NewAuditHandler(auditSvc)
 		h.Role = handler.NewRoleHandler(roleSvc)
 		h.Users = handler.NewUserHandler(userSvc)
+		h.Shifts = handler.NewShiftHandler(shiftSvc)
 		h.Account = handler.NewAccountHandler(accountSvc)
 		h.Notifications = handler.NewNotificationHandler(notifSvc)
+		h.Push = handler.NewPushHandler(pushSvc)
 		h.Stations = handler.NewStationHandler(stationSvc)
 		h.Menu = handler.NewMenuHandler(menuSvc)
 		h.Tables = handler.NewTableHandler(tableSvc)
+		h.Uploads = handler.NewUploadHandler(uploadSvc)
+		h.Starter = handler.NewStarterHandler(starterSvc)
 		h.Public = handler.NewPublicHandler(publicMenuSvc)
 		h.Orders = handler.NewOrderHandler(orderSvc)
 		h.Invoices = handler.NewInvoiceHandler(invoiceSvc)
 		h.Loyalty = handler.NewLoyaltyHandler(loyaltySvc)
 		h.Plan = handler.NewPlanHandler(planSvc)
 		h.Subscription = handler.NewSubscriptionHandler(subscriptionSvc)
+		h.Billing = handler.NewBillingHandler(billingSvc)
 		h.WS = handler.NewWSHandler(hub, jwtMgr, sessionRepo, cfg.CORS.AllowedOrigins, cfg.App.IsProduction())
 
 		// Middleware deps that require the DB.
@@ -298,6 +389,48 @@ func main() {
 			Interval: time.Minute,
 			Run: func(ctx context.Context) error {
 				_, err := tableSvc.ReleaseExpiredHolds(ctx)
+				return err
+			},
+		})
+
+		// Put people on and off shift when their shifts start and end.
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "shift-activation",
+			Interval: time.Minute,
+			Run:      shiftSvc.RunSync,
+		})
+
+		// Send waiters to ready tickets that found nobody on shift, take work from
+		// waiters who left, and close deliveries nobody tapped "served" on.
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "order-dispatch",
+			Interval: time.Minute,
+			Run: func(ctx context.Context) error {
+				return orderSvc.RunDispatch(ctx, cfg.Orders.AutoServeAfter)
+			},
+		})
+
+		// Settings saved through another instance of the API reach this one here.
+		scheduler.Start(ctx, scheduler.Job{
+			Name: "platform-settings-refresh", Interval: time.Minute, Run: settingsSvc.Refresh,
+		})
+
+		// Remove images that were uploaded but never saved on a dish.
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "unused-upload-sweep",
+			Interval: 24 * time.Hour,
+			Run: func(ctx context.Context) error {
+				_, err := uploadSvc.SweepUnused(ctx)
+				return err
+			},
+		})
+
+		// End paid plan periods that were not renewed.
+		scheduler.Start(ctx, scheduler.Job{
+			Name:     "subscription-period-ends",
+			Interval: 5 * time.Minute,
+			Run: func(ctx context.Context) error {
+				_, err := billingSvc.RunPeriodEnds(ctx)
 				return err
 			},
 		})

@@ -13,6 +13,7 @@ definitions:
     - staff
     - remote_order
     - reservations
+    - shifts
     - dedicated_instance
     type: string
     x-enum-varnames:
@@ -27,6 +28,7 @@ definitions:
     - FeatureStaff
     - FeatureRemoteOrder
     - FeatureReservations
+    - FeatureShifts
     - FeatureDedicated
   github_com_Elissa-DI_tavola_pkg_response.Response:
     properties:
@@ -67,6 +69,34 @@ definitions:
     required:
     - package_key
     type: object
+  internal_handler.assignShiftRequest:
+    properties:
+      dates:
+        items:
+          type: string
+        maxItems: 62
+        type: array
+      days:
+        items:
+          type: integer
+        maxItems: 7
+        type: array
+      end_date:
+        type: string
+      start_date:
+        type: string
+      template_id:
+        type: string
+      user_ids:
+        items:
+          type: string
+        maxItems: 50
+        minItems: 1
+        type: array
+    required:
+    - template_id
+    - user_ids
+    type: object
   internal_handler.autoDiscountRequest:
     properties:
       guest_id:
@@ -104,6 +134,18 @@ definitions:
     required:
     - name
     type: object
+  internal_handler.changeEmailRequest:
+    properties:
+      new_email:
+        maxLength: 200
+        type: string
+      password:
+        maxLength: 200
+        type: string
+    required:
+    - new_email
+    - password
+    type: object
   internal_handler.changePasswordRequest:
     properties:
       current_password:
@@ -115,6 +157,51 @@ definitions:
     required:
     - current_password
     - new_password
+    type: object
+  internal_handler.checkoutRequest:
+    properties:
+      billing_cycle:
+        enum:
+        - monthly
+        - annual
+        type: string
+      idempotency_key:
+        maxLength: 120
+        minLength: 8
+        type: string
+      package_key:
+        maxLength: 80
+        type: string
+    required:
+    - billing_cycle
+    - idempotency_key
+    - package_key
+    type: object
+  internal_handler.confirmPaymentRequest:
+    properties:
+      method:
+        enum:
+        - mobile_money
+        - card
+        type: string
+      simulate:
+        description: Simulate is read by the test provider only.
+        enum:
+        - approve
+        - decline
+        type: string
+    required:
+    - method
+    type: object
+  internal_handler.copyWeekRequest:
+    properties:
+      from_week:
+        type: string
+      to_week:
+        type: string
+    required:
+    - from_week
+    - to_week
     type: object
   internal_handler.createInvoiceRequest:
     properties:
@@ -146,6 +233,16 @@ definitions:
     type: object
   internal_handler.createOrderRequest:
     properties:
+      client_key:
+        description: ClientKey makes a retried request return the first order.
+        type: string
+      drinks_timing:
+        description: DrinksTiming answers "drinks now, or with the food?". Empty means
+          now.
+        enum:
+        - immediate
+        - with_order
+        type: string
       guest_name:
         maxLength: 160
         type: string
@@ -155,11 +252,16 @@ definitions:
       lines:
         items:
           $ref: '#/definitions/internal_handler.orderLineRequest'
+        maxItems: 200
         minItems: 1
         type: array
       notes:
         maxLength: 1000
         type: string
+      pay_first:
+        description: PayFirst keeps the order from the kitchen and bar until its bill
+          is paid.
+        type: boolean
       table_id:
         type: string
       type:
@@ -192,6 +294,7 @@ definitions:
   internal_handler.createStaffRequest:
     properties:
       email:
+        maxLength: 200
         type: string
       first_name:
         maxLength: 80
@@ -202,6 +305,7 @@ definitions:
       role_ids:
         items:
           type: string
+        maxItems: 20
         type: array
     required:
     - email
@@ -221,15 +325,50 @@ definitions:
         minLength: 2
         type: string
       venue_type:
-        enum:
-        - restaurant
-        - bar
-        - cafe
-        - hybrid
+        maxLength: 40
         type: string
     required:
     - owner_email
     - venue_name
+    - venue_type
+    type: object
+  internal_handler.deleteAccountRequest:
+    properties:
+      code:
+        description: required when MFA is on
+        maxLength: 40
+        type: string
+      password:
+        maxLength: 200
+        type: string
+    required:
+    - password
+    type: object
+  internal_handler.deleteVenueRequest:
+    properties:
+      confirm_name:
+        maxLength: 120
+        type: string
+      password:
+        maxLength: 200
+        type: string
+    required:
+    - confirm_name
+    - password
+    type: object
+  internal_handler.deviceRequest:
+    properties:
+      platform:
+        enum:
+        - ios
+        - android
+        type: string
+      token:
+        maxLength: 100
+        type: string
+    required:
+    - platform
+    - token
     type: object
   internal_handler.forgotPasswordRequest:
     properties:
@@ -240,6 +379,56 @@ definitions:
     required:
     - email
     - venue_slug
+    type: object
+  internal_handler.guestOrderLine:
+    properties:
+      menu_item_id:
+        type: string
+      modifier_ids:
+        items:
+          type: string
+        maxItems: 30
+        type: array
+      notes:
+        maxLength: 200
+        type: string
+      quantity:
+        maximum: 20
+        minimum: 1
+        type: integer
+      variant_id:
+        type: string
+    required:
+    - menu_item_id
+    - quantity
+    type: object
+  internal_handler.guestOrderRequest:
+    properties:
+      client_key:
+        type: string
+      drinks_timing:
+        enum:
+        - immediate
+        - with_order
+        type: string
+      guest_name:
+        maxLength: 80
+        type: string
+      guest_phone:
+        maxLength: 40
+        type: string
+      lines:
+        items:
+          $ref: '#/definitions/internal_handler.guestOrderLine'
+        maxItems: 30
+        minItems: 1
+        type: array
+      notes:
+        maxLength: 300
+        type: string
+    required:
+    - guest_name
+    - lines
     type: object
   internal_handler.guestRequest:
     properties:
@@ -259,11 +448,32 @@ definitions:
       sms_opt_in:
         type: boolean
     type: object
+  internal_handler.inviteAdminRequest:
+    properties:
+      email:
+        maxLength: 254
+        type: string
+      name:
+        maxLength: 120
+        minLength: 2
+        type: string
+    required:
+    - email
+    - name
+    type: object
+  internal_handler.itemAvailabilityRequest:
+    properties:
+      available:
+        type: boolean
+    required:
+    - available
+    type: object
   internal_handler.itemRequest:
     properties:
       allergens:
         items:
           type: string
+        maxItems: 30
         type: array
       available:
         type: boolean
@@ -277,8 +487,10 @@ definitions:
       dietary_tags:
         items:
           type: string
+        maxItems: 30
         type: array
       image_url:
+        maxLength: 2048
         type: string
       modifier_groups:
         items:
@@ -291,6 +503,7 @@ definitions:
         minimum: 0
         type: integer
       price_cents:
+        minimum: 0
         type: integer
       sort_order:
         type: integer
@@ -327,6 +540,15 @@ definitions:
         minimum: 0
         type: integer
     type: object
+  internal_handler.lockUserRequest:
+    properties:
+      minutes:
+        maximum: 525600
+        minimum: 1
+        type: integer
+    required:
+    - minutes
+    type: object
   internal_handler.loginRequest:
     properties:
       captcha_token:
@@ -341,6 +563,17 @@ definitions:
     - email
     - password
     - venue_slug
+    type: object
+  internal_handler.markReadRequest:
+    properties:
+      ids:
+        items:
+          type: string
+        maxItems: 100
+        minItems: 1
+        type: array
+    required:
+    - ids
     type: object
   internal_handler.mfaConfirmRequest:
     properties:
@@ -392,6 +625,7 @@ definitions:
         maxLength: 120
         type: string
       price_cents:
+        minimum: 0
         type: integer
       sort_order:
         type: integer
@@ -449,6 +683,7 @@ definitions:
         maxLength: 500
         type: string
       quantity:
+        maximum: 999
         minimum: 1
         type: integer
       variant_id:
@@ -536,6 +771,20 @@ definitions:
     required:
     - idempotency_key
     - method
+    type: object
+  internal_handler.planRequest:
+    properties:
+      billing_cycle:
+        enum:
+        - monthly
+        - annual
+        type: string
+      package_key:
+        maxLength: 80
+        type: string
+    required:
+    - billing_cycle
+    - package_key
     type: object
   internal_handler.platformLoginRequest:
     properties:
@@ -663,6 +912,14 @@ definitions:
         maxLength: 500
         type: string
     type: object
+  internal_handler.removeDeviceRequest:
+    properties:
+      token:
+        maxLength: 100
+        type: string
+    required:
+    - token
+    type: object
   internal_handler.resetPasswordRequest:
     properties:
       new_password:
@@ -703,6 +960,19 @@ definitions:
         minimum: 0
         type: integer
     type: object
+  internal_handler.setPasswordRequest:
+    properties:
+      new_password:
+        maxLength: 200
+        minLength: 8
+        type: string
+      token:
+        maxLength: 200
+        type: string
+    required:
+    - new_password
+    - token
+    type: object
   internal_handler.setUserStatusRequest:
     properties:
       status:
@@ -723,6 +993,130 @@ definitions:
         type: string
     required:
     - status
+    type: object
+  internal_handler.shiftDayRequest:
+    properties:
+      assignment_id:
+        type: string
+      date:
+        type: string
+    required:
+    - assignment_id
+    - date
+    type: object
+  internal_handler.shiftExceptionRequest:
+    properties:
+      assignment_id:
+        type: string
+      date:
+        type: string
+      in_return:
+        $ref: '#/definitions/internal_handler.shiftDayRequest'
+      kind:
+        enum:
+        - "off"
+        - swap
+        type: string
+      note:
+        maxLength: 200
+        type: string
+      user_id:
+        type: string
+    required:
+    - assignment_id
+    - date
+    - kind
+    type: object
+  internal_handler.shiftSettingsRequest:
+    properties:
+      timezone:
+        maxLength: 64
+        type: string
+    required:
+    - timezone
+    type: object
+  internal_handler.shiftTemplateRequest:
+    properties:
+      break_minutes:
+        maximum: 720
+        minimum: 0
+        type: integer
+      color:
+        maxLength: 20
+        type: string
+      days:
+        items:
+          type: integer
+        maxItems: 7
+        minItems: 1
+        type: array
+      end_minute:
+        maximum: 1439
+        minimum: 0
+        type: integer
+      min_staff:
+        maximum: 100
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 60
+        minLength: 2
+        type: string
+      start_minute:
+        maximum: 1439
+        minimum: 0
+        type: integer
+      takes_orders:
+        type: boolean
+    required:
+    - color
+    - days
+    - end_minute
+    - name
+    - start_minute
+    type: object
+  internal_handler.starterDishPickRequest:
+    properties:
+      key:
+        maxLength: 60
+        type: string
+      name:
+        maxLength: 160
+        type: string
+      price_cents:
+        minimum: 0
+        type: integer
+    required:
+    - key
+    - name
+    type: object
+  internal_handler.starterPickRequest:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/internal_handler.starterDishPickRequest'
+        maxItems: 50
+        type: array
+      key:
+        maxLength: 60
+        type: string
+      name:
+        maxLength: 120
+        type: string
+    required:
+    - key
+    - name
+    type: object
+  internal_handler.starterRequest:
+    properties:
+      rows:
+        items:
+          $ref: '#/definitions/internal_handler.starterPickRequest'
+        maxItems: 50
+        minItems: 1
+        type: array
+    required:
+    - rows
     type: object
   internal_handler.stateRequest:
     properties:
@@ -758,8 +1152,25 @@ definitions:
     required:
     - name
     type: object
+  internal_handler.stationStaffRequest:
+    properties:
+      user_ids:
+        items:
+          type: string
+        maxItems: 200
+        type: array
+    type: object
+  internal_handler.suspendRequest:
+    properties:
+      suspended:
+        type: boolean
+    required:
+    - suspended
+    type: object
   internal_handler.tableRequest:
     properties:
+      active:
+        type: boolean
       kind:
         enum:
         - table
@@ -769,6 +1180,7 @@ definitions:
         maxLength: 120
         type: string
       seats:
+        maximum: 1000
         minimum: 0
         type: integer
       zone:
@@ -793,6 +1205,13 @@ definitions:
     required:
     - state
     type: object
+  internal_handler.ticketStationRequest:
+    properties:
+      station_id:
+        type: string
+    required:
+    - station_id
+    type: object
   internal_handler.ticketStatusRequest:
     properties:
       status:
@@ -814,16 +1233,134 @@ definitions:
     required:
     - feature
     type: object
+  internal_handler.updateMeRequest:
+    properties:
+      name:
+        maxLength: 120
+        minLength: 2
+        type: string
+    required:
+    - name
+    type: object
+  internal_handler.updateProfileRequest:
+    properties:
+      first_name:
+        maxLength: 80
+        type: string
+      last_name:
+        maxLength: 80
+        type: string
+    required:
+    - first_name
+    type: object
+  internal_handler.updateRoleRequest:
+    properties:
+      description:
+        maxLength: 200
+        type: string
+      permissions:
+        items:
+          type: string
+        maxItems: 200
+        type: array
+    required:
+    - permissions
+    type: object
+  internal_handler.updateSettingsRequest:
+    properties:
+      brand_name:
+        maxLength: 60
+        type: string
+      brand_tagline:
+        maxLength: 120
+        type: string
+      brand_website:
+        maxLength: 200
+        type: string
+      lockout_minutes:
+        maximum: 1440
+        minimum: 1
+        type: integer
+      lockout_threshold:
+        maximum: 20
+        minimum: 3
+        type: integer
+      maintenance_message:
+        maxLength: 300
+        type: string
+      support_email:
+        maxLength: 254
+        type: string
+    type: object
+  internal_handler.updateStaffRequest:
+    properties:
+      first_name:
+        maxLength: 80
+        type: string
+      last_name:
+        maxLength: 80
+        type: string
+      role_ids:
+        items:
+          type: string
+        maxItems: 20
+        type: array
+    type: object
+  internal_handler.updateUserNameRequest:
+    properties:
+      first_name:
+        maxLength: 80
+        type: string
+      last_name:
+        maxLength: 80
+        type: string
+    required:
+    - first_name
+    type: object
+  internal_handler.updateVenueRequest:
+    properties:
+      name:
+        maxLength: 120
+        minLength: 2
+        type: string
+      venue_type:
+        maxLength: 40
+        type: string
+    required:
+    - name
+    - venue_type
+    type: object
   internal_handler.variantRequest:
     properties:
       name:
         maxLength: 120
         type: string
       price_cents:
+        minimum: 0
         type: integer
       sort_order:
         type: integer
     required:
+    - name
+    type: object
+  internal_handler.venueTypeRequest:
+    properties:
+      active:
+        type: boolean
+      icon:
+        maxLength: 40
+        type: string
+      name:
+        maxLength: 40
+        minLength: 2
+        type: string
+      sort_order:
+        maximum: 10000
+        minimum: 0
+        type: integer
+    required:
+    - active
+    - icon
     - name
     type: object
   internal_handler.verifyEmailRequest:
@@ -841,6 +1378,15 @@ info:
 paths:
   /account:
     delete:
+      consumes:
+      - application/json
+      parameters:
+      - description: password and MFA code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.deleteAccountRequest'
       produces:
       - application/json
       responses:
@@ -851,6 +1397,92 @@ paths:
       security:
       - BearerAuth: []
       summary: Delete my account
+      tags:
+      - account
+  /account/email:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Cancel a change of email address
+      tags:
+      - account
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: new address and current password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.changeEmailRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Request a change of email address
+      tags:
+      - account
+  /account/password-setup:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Email me a link to set a password
+      tags:
+      - account
+  /account/profile:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get my profile
+      tags:
+      - account
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: name
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update my name
       tags:
       - account
   /account/sessions:
@@ -900,6 +1532,116 @@ paths:
       summary: Revoke a session
       tags:
       - account
+  /audits:
+    get:
+      parameters:
+      - description: search in actor, action and target
+        in: query
+        name: q
+        type: string
+      - collectionFormat: csv
+        description: user, platform, guest, anonymous
+        in: query
+        items:
+          type: string
+        name: actor_type
+        type: array
+      - collectionFormat: csv
+        description: action names
+        in: query
+        items:
+          type: string
+        name: action
+        type: array
+      - collectionFormat: csv
+        description: success, failed
+        in: query
+        items:
+          type: string
+        name: outcome
+        type: array
+      - description: RFC 3339 start
+        in: query
+        name: from
+        type: string
+      - description: RFC 3339 end
+        in: query
+        name: to
+        type: string
+      - description: HH:MM, daily
+        in: query
+        name: time_from
+        type: string
+      - description: HH:MM, daily
+        in: query
+        name: time_to
+        type: string
+      - description: IANA zone of the daily hours
+        in: query
+        name: tz
+        type: string
+      - description: page
+        in: query
+        name: page
+        type: integer
+      - description: page size, up to 100
+        in: query
+        name: per_page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List audit entries
+      tags:
+      - audits
+  /audits/actions:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Audit action names
+      tags:
+      - audits
+  /audits/export.csv:
+    get:
+      produces:
+      - text/csv
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+      security:
+      - BearerAuth: []
+      summary: Export audit entries
+      tags:
+      - audits
+  /audits/stats:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Audit figures
+      tags:
+      - audits
   /auth/change-password:
     post:
       consumes:
@@ -2008,6 +2750,20 @@ paths:
       summary: Save loyalty lifecycle settings
       tags:
       - loyalty
+  /me/board:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: My station board
+      tags:
+      - orders
   /me/calls:
     get:
       produces:
@@ -2022,6 +2778,67 @@ paths:
       summary: My waiter calls
       tags:
       - orders
+  /me/devices:
+    delete:
+      consumes:
+      - application/json
+      parameters:
+      - description: Expo push token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.removeDeviceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Stop push notifications on this phone
+      tags:
+      - notifications
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Expo push token and platform (ios or android)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.deviceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Receive push notifications on this phone
+      tags:
+      - notifications
+  /me/notice:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Platform notice
+      tags:
+      - me
   /me/notifications:
     get:
       produces:
@@ -2056,6 +2873,44 @@ paths:
       summary: Mark notification read
       tags:
       - notifications
+  /me/notifications/read:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 1 to 100 notification ids; unknown and already read ones are
+          ignored
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.markReadRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Mark notifications read
+      tags:
+      - notifications
+  /me/shifts:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: My shifts
+      tags:
+      - shifts
   /me/tickets:
     get:
       produces:
@@ -2106,6 +2961,31 @@ paths:
       summary: Set waiter availability
       tags:
       - orders
+  /media/menu/{venue}/{image}:
+    get:
+      parameters:
+      - description: venue id
+        in: path
+        name: venue
+        required: true
+        type: string
+      - description: image id
+        in: path
+        name: image
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      - image/png
+      - image/webp
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+      summary: Get a dish image
+      tags:
+      - uploads
   /menu/categories:
     get:
       produces:
@@ -2291,6 +3171,34 @@ paths:
       summary: Update a menu item
       tags:
       - menu
+  /menu/items/{id}/availability:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: item id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: availability
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.itemAvailabilityRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Set a menu item's availability
+      tags:
+      - menu
   /orders:
     get:
       parameters:
@@ -2383,6 +3291,152 @@ paths:
       summary: Cancel an order
       tags:
       - orders
+  /orders/{id}/release:
+    post:
+      parameters:
+      - description: order id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Prepare a pay-first order now
+      tags:
+      - orders
+  /platform/admins:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List platform admins
+      tags:
+      - platform-admins
+    post:
+      parameters:
+      - description: admin
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.inviteAdminRequest'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Invite a platform admin
+      tags:
+      - platform-admins
+  /platform/admins/{id}:
+    delete:
+      parameters:
+      - description: admin id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a platform admin
+      tags:
+      - platform-admins
+  /platform/admins/{id}/logout:
+    post:
+      parameters:
+      - description: admin id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Force a platform admin to sign out
+      tags:
+      - platform-admins
+  /platform/admins/{id}/password-link:
+    post:
+      parameters:
+      - description: admin id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Email a platform admin a password link
+      tags:
+      - platform-admins
+  /platform/admins/{id}/status:
+    patch:
+      parameters:
+      - description: admin id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: state
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.suspendRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Suspend or reactivate a platform admin
+      tags:
+      - platform-admins
+  /platform/admins/{id}/unlock:
+    post:
+      parameters:
+      - description: admin id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Unlock a platform admin
+      tags:
+      - platform-admins
   /platform/auth/change-password:
     post:
       consumes:
@@ -2441,6 +3495,36 @@ paths:
       summary: Platform admin logout
       tags:
       - platform
+  /platform/auth/me:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Own platform profile
+      tags:
+      - platform
+    patch:
+      parameters:
+      - description: profile
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateMeRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update own platform profile
+      tags:
+      - platform
   /platform/auth/refresh:
     post:
       consumes:
@@ -2462,6 +3546,64 @@ paths:
       summary: Platform admin token refresh
       tags:
       - platform
+  /platform/auth/sessions:
+    delete:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: End other platform sessions
+      tags:
+      - platform
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Own platform sessions
+      tags:
+      - platform
+  /platform/auth/sessions/{id}:
+    delete:
+      parameters:
+      - description: session id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: End own platform session
+      tags:
+      - platform
+  /platform/auth/set-password:
+    post:
+      parameters:
+      - description: token and password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.setPasswordRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Set a platform password from a link
+      tags:
+      - platform
   /platform/features:
     get:
       produces:
@@ -2474,6 +3616,18 @@ paths:
       security:
       - BearerAuth: []
       summary: List the feature catalog
+      tags:
+      - platform
+  /platform/features/usage:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Feature usage
       tags:
       - platform
   /platform/packages:
@@ -2634,6 +3788,102 @@ paths:
       summary: Move a feature to another package
       tags:
       - platform
+  /platform/permissions:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Permission catalog
+      tags:
+      - platform-roles
+  /platform/role-templates:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List role templates
+      tags:
+      - platform-roles
+  /platform/role-templates/{id}:
+    put:
+      parameters:
+      - description: template id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: role
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateRoleRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a role template
+      tags:
+      - platform-roles
+  /platform/role-templates/{id}/apply:
+    post:
+      parameters:
+      - description: template id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Apply a role template to existing venues
+      tags:
+      - platform-roles
+  /platform/settings:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Platform settings
+      tags:
+      - platform-settings
+    put:
+      parameters:
+      - description: settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateSettingsRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update platform settings
+      tags:
+      - platform-settings
   /platform/subscriptions:
     get:
       produces:
@@ -2648,6 +3898,378 @@ paths:
       summary: List subscriptions
       tags:
       - platform
+  /platform/users:
+    get:
+      parameters:
+      - description: name, email or venue
+        in: query
+        name: q
+        type: string
+      - collectionFormat: csv
+        description: venue ids
+        in: query
+        items:
+          type: string
+        name: venue
+        type: array
+      - collectionFormat: csv
+        description: active, invited, disabled, locked, deleted
+        in: query
+        items:
+          type: string
+        name: status
+        type: array
+      - collectionFormat: csv
+        description: role names
+        in: query
+        items:
+          type: string
+        name: role
+        type: array
+      - description: on or off
+        in: query
+        name: mfa
+        type: string
+      - description: page
+        in: query
+        name: page
+        type: integer
+      - description: page size, up to 100
+        in: query
+        name: per_page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List venue users
+      tags:
+      - platform-users
+  /platform/users/{id}:
+    delete:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a venue user
+      tags:
+      - platform-users
+    get:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a venue user
+      tags:
+      - platform-users
+    patch:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: name
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateUserNameRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Rename a venue user
+      tags:
+      - platform-users
+  /platform/users/{id}/lock:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: duration
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.lockUserRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Lock a venue user
+      tags:
+      - platform-users
+  /platform/users/{id}/logout:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Force a venue user to sign out
+      tags:
+      - platform-users
+  /platform/users/{id}/password-link:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Email a venue user a password link
+      tags:
+      - platform-users
+  /platform/users/{id}/reset-mfa:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Reset a venue user's two-step sign-in
+      tags:
+      - platform-users
+  /platform/users/{id}/restore:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Restore a venue user
+      tags:
+      - platform-users
+  /platform/users/{id}/sessions:
+    get:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List a venue user's sessions
+      tags:
+      - platform-users
+  /platform/users/{id}/sessions/{sid}:
+    delete:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: session id
+        in: path
+        name: sid
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: End a venue user's session
+      tags:
+      - platform-users
+  /platform/users/{id}/status:
+    patch:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: state
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.suspendRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Suspend or reactivate a venue user
+      tags:
+      - platform-users
+  /platform/users/{id}/unlock:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Unlock a venue user
+      tags:
+      - platform-users
+  /platform/users/summary:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Venue user figures
+      tags:
+      - platform-users
+  /platform/venue-types:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List venue types
+      tags:
+      - platform-venue-types
+    post:
+      parameters:
+      - description: type
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.venueTypeRequest'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a venue type
+      tags:
+      - platform-venue-types
+  /platform/venue-types/{key}:
+    delete:
+      parameters:
+      - description: type key
+        in: path
+        name: key
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a venue type
+      tags:
+      - platform-venue-types
+    put:
+      parameters:
+      - description: type key
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: type
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.venueTypeRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a venue type
+      tags:
+      - platform-venue-types
   /platform/venues:
     get:
       produces:
@@ -2682,6 +4304,70 @@ paths:
       security:
       - BearerAuth: []
       summary: Create a venue and its owner
+      tags:
+      - platform
+  /platform/venues/{id}:
+    delete:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: confirmation
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.deleteVenueRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a venue
+      tags:
+      - platform
+    get:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a venue
+      tags:
+      - platform
+    put:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: venue
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateVenueRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a venue
       tags:
       - platform
   /platform/venues/{id}/provisioning:
@@ -2751,6 +4437,71 @@ paths:
       summary: Request a dedicated instance
       tags:
       - platform
+  /platform/venues/{id}/restore:
+    post:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Restore a venue
+      tags:
+      - platform
+  /platform/venues/{id}/roles:
+    get:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List a venue's roles
+      tags:
+      - platform-roles
+  /platform/venues/{id}/roles/{roleId}:
+    put:
+      parameters:
+      - description: venue id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: role id
+        in: path
+        name: roleId
+        required: true
+        type: string
+      - description: role
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateRoleRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a venue's role
+      tags:
+      - platform-roles
   /platform/venues/{id}/status:
     patch:
       consumes:
@@ -2910,6 +4661,18 @@ paths:
       summary: Set subscription state
       tags:
       - platform
+  /platform/venues/deleted:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List deleted venues
+      tags:
+      - platform
   /public/venues/{slug}/menu:
     get:
       parameters:
@@ -2926,6 +4689,68 @@ paths:
           schema:
             $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
       summary: Public live menu
+      tags:
+      - public
+  /public/venues/{slug}/orders/{token}:
+    get:
+      parameters:
+      - description: venue slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      - description: tracking token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Track an order
+      tags:
+      - public
+  /public/venues/{slug}/orders/{token}/devices:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      - description: tracking token
+        in: path
+        name: token
+        required: true
+        type: string
+      - description: Expo push token and platform (ios or android)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.deviceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Follow an order with push notifications
       tags:
       - public
   /public/venues/{slug}/tables/{code}:
@@ -2981,6 +4806,37 @@ paths:
       summary: Call a waiter
       tags:
       - public
+  /public/venues/{slug}/tables/{code}/orders:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: venue slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      - description: table public code
+        in: path
+        name: code
+        required: true
+        type: string
+      - description: order
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.guestOrderRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      summary: Order from a table
+      tags:
+      - public
   /roles:
     get:
       produces:
@@ -3017,6 +4873,327 @@ paths:
       summary: Create a role
       tags:
       - roles
+  /shifts/assignments:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: assignment
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.assignShiftRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Assign staff to a shift
+      tags:
+      - shifts
+  /shifts/assignments/{id}:
+    delete:
+      parameters:
+      - description: assignment id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: first day no longer worked
+        in: query
+        name: from
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Remove a shift assignment
+      tags:
+      - shifts
+  /shifts/assignments/{id}/exception:
+    delete:
+      parameters:
+      - description: assignment id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: the changed day
+        in: query
+        name: date
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Undo a day's change
+      tags:
+      - shifts
+  /shifts/attendance:
+    get:
+      parameters:
+      - description: first date, default 30 days ago
+        in: query
+        name: from
+        type: string
+      - description: last date, default today
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Shift attendance
+      tags:
+      - shifts
+  /shifts/copy-week:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: weeks
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.copyWeekRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Copy a week of the roster
+      tags:
+      - shifts
+  /shifts/exceptions:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: change
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.shiftExceptionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Change one day of a shift
+      tags:
+      - shifts
+  /shifts/people/{id}:
+    get:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: A staff member's shifts
+      tags:
+      - shifts
+  /shifts/roster:
+    get:
+      parameters:
+      - description: any date in the week, YYYY-MM-DD
+        in: query
+        name: week
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Weekly shift roster
+      tags:
+      - shifts
+  /shifts/settings:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.shiftSettingsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Save shift settings
+      tags:
+      - shifts
+  /shifts/templates:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: shift
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.shiftTemplateRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a shift
+      tags:
+      - shifts
+  /shifts/templates/{id}:
+    delete:
+      parameters:
+      - description: shift id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Delete a shift
+      tags:
+      - shifts
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: shift id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: shift
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.shiftTemplateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a shift
+      tags:
+      - shifts
+  /starter/{kind}:
+    get:
+      parameters:
+      - description: menu_categories, stations or tables
+        in: path
+        name: kind
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Suggested rows for an empty list
+      tags:
+      - starter
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: menu_categories, stations or tables
+        in: path
+        name: kind
+        required: true
+        type: string
+      - description: chosen rows
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.starterRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Fill an empty list with suggested rows
+      tags:
+      - starter
   /stations:
     get:
       produces:
@@ -3100,6 +5277,48 @@ paths:
       summary: Update a station
       tags:
       - stations
+  /stations/{id}/staff:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: station id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: user ids
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.stationStaffRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Assign staff to a station
+      tags:
+      - stations
+  /stations/staff-options:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: People who can work at a station
+      tags:
+      - stations
   /subscription:
     get:
       produces:
@@ -3112,6 +5331,146 @@ paths:
       security:
       - BearerAuth: []
       summary: Get my venue's subscription and entitlements
+      tags:
+      - subscription
+  /subscription/checkout:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: plan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.checkoutRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Start paying for a plan
+      tags:
+      - subscription
+  /subscription/payments:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List plan payments
+      tags:
+      - subscription
+  /subscription/payments/{id}/confirm:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: payment id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: method
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.confirmPaymentRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Confirm a plan payment
+      tags:
+      - subscription
+  /subscription/plans:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: List plans
+      tags:
+      - subscription
+  /subscription/quote:
+    get:
+      parameters:
+      - description: plan key
+        in: query
+        name: package_key
+        required: true
+        type: string
+      - description: monthly or annual
+        in: query
+        name: billing_cycle
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Price a plan change
+      tags:
+      - subscription
+  /subscription/scheduled-change:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Cancel a scheduled downgrade
+      tags:
+      - subscription
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: plan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.planRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Schedule a downgrade
       tags:
       - subscription
   /subscription/toggle:
@@ -3271,7 +5630,7 @@ paths:
   /tickets:
     get:
       parameters:
-      - description: ticket status
+      - description: ticket statuses, comma separated
         in: query
         name: status
         type: string
@@ -3319,6 +5678,34 @@ paths:
       summary: Set ticket serve timing
       tags:
       - orders
+  /tickets/{id}/station:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ticket id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: station
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.ticketStationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Move a ticket to a station
+      tags:
+      - orders
   /tickets/{id}/status:
     patch:
       consumes:
@@ -3347,8 +5734,35 @@ paths:
       summary: Advance a ticket
       tags:
       - orders
+  /uploads/images:
+    post:
+      consumes:
+      - multipart/form-data
+      parameters:
+      - description: image
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Upload a dish image (JPEG, PNG or WebP, up to 5 MB)
+      tags:
+      - uploads
   /users:
     get:
+      parameters:
+      - description: include removed accounts
+        in: query
+        name: removed
+        type: boolean
       produces:
       - application/json
       responses:
@@ -3401,6 +5815,112 @@ paths:
       security:
       - BearerAuth: []
       summary: Remove a staff user
+      tags:
+      - users
+    get:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Get a staff user
+      tags:
+      - users
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: changes
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateStaffRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Update a staff user
+      tags:
+      - users
+  /users/{id}/logout:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Sign a staff user out everywhere
+      tags:
+      - users
+  /users/{id}/resend-invite:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Send a staff invitation again
+      tags:
+      - users
+  /users/{id}/restore:
+    post:
+      parameters:
+      - description: user id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Elissa-DI_tavola_pkg_response.Response'
+      security:
+      - BearerAuth: []
+      summary: Restore a staff user
       tags:
       - users
   /users/{id}/status:

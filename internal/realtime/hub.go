@@ -1,5 +1,5 @@
 // Package realtime provides an in-process WebSocket hub that pushes live events
-// (currently in-app notifications) to connected users. It is intentionally
+// (in-app notifications, and "something changed" frames for a venue) to connected users. It is intentionally
 // dependency-light: callers Register a connection under a user id and Broadcast
 // a JSON frame to every connection that user has open. The hub is safe for
 // concurrent use and fails soft — a dead or slow connection is dropped, never
@@ -8,6 +8,7 @@ package realtime
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -43,6 +44,11 @@ type Auth struct {
 	// Alive is re-checked on every ping; returning false closes the connection
 	// (e.g. the session was revoked). Nil disables the check.
 	Alive func(ctx context.Context) bool
+
+	// VenueID and Perms come from the same token and decide which venue-wide
+	// frames the connection may receive. Zero values receive none.
+	VenueID uuid.UUID
+	Perms   []string
 }
 
 // Conn is one live WebSocket connection owned by the hub. The hub serializes
@@ -125,14 +131,37 @@ func (h *Hub) Broadcast(userID uuid.UUID, payload []byte) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for c := range h.conns[userID] {
-		select {
-		case c.send <- payload:
-		default:
-			// Slow consumer: closing the socket ends its read pump, which
-			// unregisters it. The producer is never blocked.
-			log.Warn().Str("user", userID.String()).Msg("realtime: dropping slow websocket connection")
-			_ = c.ws.Close()
+		c.enqueue(payload)
+	}
+}
+
+// BroadcastVenue delivers payload to every connection of a venue whose token
+// carries the permission. Like Broadcast it never blocks and is a no-op on a nil
+// hub.
+func (h *Hub) BroadcastVenue(venueID uuid.UUID, permission string, payload []byte) {
+	if h == nil || venueID == uuid.Nil {
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, set := range h.conns {
+		for c := range set {
+			if c.auth.VenueID == venueID && slices.Contains(c.auth.Perms, permission) {
+				c.enqueue(payload)
+			}
 		}
+	}
+}
+
+// enqueue queues a frame without blocking. The caller holds the hub's read lock.
+func (c *Conn) enqueue(payload []byte) {
+	select {
+	case c.send <- payload:
+	default:
+		// Slow consumer: closing the socket ends its read pump, which
+		// unregisters it. The producer is never blocked.
+		log.Warn().Str("user", c.userID.String()).Msg("realtime: dropping slow websocket connection")
+		_ = c.ws.Close()
 	}
 }
 

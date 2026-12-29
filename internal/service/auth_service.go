@@ -40,6 +40,7 @@ type AuthService struct {
 	resets   repository.PasswordResetRepository
 	inviter  *Inviter
 	mfa      MFAVerifier
+	reauth   *Reauthenticator
 	jwt      *jwt.Manager
 	cfg      *config.Config
 }
@@ -59,6 +60,7 @@ func NewAuthService(
 	return &AuthService{
 		venues: venues, users: users, roles: roles, sessions: sessions,
 		resets: resets, inviter: inviter, mfa: mfa, jwt: jwtMgr, cfg: cfg,
+		reauth: NewReauthenticator(users, mfa, cfg),
 	}
 }
 
@@ -102,7 +104,11 @@ func (s *AuthService) Login(ctx context.Context, venueSlug, email, password, ua,
 		}
 		return nil, domain.ErrInvalidCreds
 	}
-	_ = s.users.ResetLoginState(ctx, user.ID)
+	// With MFA on, the count is cleared by the second step: otherwise somebody who
+	// knows the password could reset it between guesses at the code.
+	if !user.MFAEnabled {
+		_ = s.users.ResetLoginState(ctx, user.ID)
+	}
 	return s.completeLogin(ctx, user, venue, ua, ip)
 }
 
@@ -143,6 +149,9 @@ func (s *AuthService) MFAVerify(ctx context.Context, mfaToken, code, ua, ip stri
 	if blocked(user) {
 		return nil, domain.ErrForbidden // suspended between the two steps
 	}
+	if user.IsLocked() {
+		return nil, domain.ErrAccountLocked
+	}
 	if s.mfa == nil {
 		return nil, domain.ErrMFANotEnabled
 	}
@@ -151,8 +160,13 @@ func (s *AuthService) MFAVerify(ctx context.Context, mfaToken, code, ua, ip stri
 		return nil, err
 	}
 	if !ok {
+		locked, ferr := recordFailure(ctx, s.users, user.ID, s.cfg.Auth.MaxFailedLogins, s.cfg.Auth.LockDuration)
+		if locked && ferr == nil {
+			return nil, domain.ErrAccountLocked
+		}
 		return nil, domain.ErrMFAInvalid
 	}
+	_ = s.users.ResetLoginState(ctx, user.ID)
 	return s.issue(ctx, user, venue, ua, ip)
 }
 
@@ -235,8 +249,8 @@ func (s *AuthService) ChangePassword(ctx context.Context, venueID, userID, curre
 	if err != nil {
 		return err
 	}
-	if !hash.Compare(user.PasswordHash, oldPassword) {
-		return domain.ErrInvalidCreds
+	if err := s.reauth.Password(ctx, user, oldPassword); err != nil {
+		return err
 	}
 	pwHash, err := hash.Password(newPassword)
 	if err != nil {

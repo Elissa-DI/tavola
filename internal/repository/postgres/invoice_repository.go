@@ -65,8 +65,17 @@ func (r *InvoiceRepo) CreateInvoice(ctx context.Context, i *domain.Invoice) erro
 }
 
 func (r *InvoiceRepo) GetInvoice(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error) {
+	return r.getInvoice(ctx, venueID, id, "")
+}
+
+// LockInvoice is GetInvoice with a row lock held until the Tx ends.
+func (r *InvoiceRepo) LockInvoice(ctx context.Context, venueID, id uuid.UUID) (*domain.Invoice, error) {
+	return r.getInvoice(ctx, venueID, id, " FOR UPDATE")
+}
+
+func (r *InvoiceRepo) getInvoice(ctx context.Context, venueID, id uuid.UUID, lock string) (*domain.Invoice, error) {
 	inv, err := scanInvoice(r.q(ctx).QueryRow(ctx,
-		`SELECT `+invoiceCols+` FROM invoices WHERE venue_id=$1 AND id=$2 AND deleted_at IS NULL`, venueID, id))
+		`SELECT `+invoiceCols+` FROM invoices WHERE venue_id=$1 AND id=$2 AND deleted_at IS NULL`+lock, venueID, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, domain.ErrNotFound
@@ -108,7 +117,36 @@ func (r *InvoiceRepo) ListInvoices(ctx context.Context, venueID uuid.UUID, f rep
 		}
 		out = append(out, *inv)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, r.fillPaymentMethods(ctx, venueID, out)
+}
+
+// fillPaymentMethods adds how each listed invoice was paid, in one query.
+func (r *InvoiceRepo) fillPaymentMethods(ctx context.Context, venueID uuid.UUID, invoices []domain.Invoice) error {
+	rows, err := r.q(ctx).Query(ctx, `
+		SELECT invoice_id, array_agg(DISTINCT method ORDER BY method) FROM payments
+		WHERE venue_id=$1 AND status='succeeded' GROUP BY invoice_id`, venueID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	methods := map[uuid.UUID][]domain.PaymentMethod{}
+	for rows.Next() {
+		var id uuid.UUID
+		var used []string
+		if err := rows.Scan(&id, &used); err != nil {
+			return err
+		}
+		for _, m := range used {
+			methods[id] = append(methods[id], domain.PaymentMethod(m))
+		}
+	}
+	for i := range invoices {
+		invoices[i].PaymentMethods = methods[invoices[i].ID]
+	}
+	return rows.Err()
 }
 
 func (r *InvoiceRepo) UpdateInvoice(ctx context.Context, i *domain.Invoice) error {

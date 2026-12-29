@@ -61,7 +61,7 @@ func (h *InvoiceHandler) Create(c *gin.Context) {
 		Notes: req.Notes, IssuedBy: &uid,
 	})
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.Created(c, inv)
@@ -80,7 +80,7 @@ func (h *InvoiceHandler) List(c *gin.Context) {
 	f := repository.InvoiceFilter{Status: domain.InvoiceStatus(c.Query("status"))}
 	out, err := h.invoices.List(c.Request.Context(), vid, f)
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, gin.H{"invoices": out})
@@ -102,7 +102,7 @@ func (h *InvoiceHandler) Get(c *gin.Context) {
 	vid, _ := venueID(c)
 	inv, err := h.invoices.Get(c.Request.Context(), vid, id)
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, inv)
@@ -138,7 +138,7 @@ func (h *InvoiceHandler) SetCharges(c *gin.Context) {
 		TaxCents: req.TaxCents, TipCents: req.TipCents, DiscountCents: req.DiscountCents,
 	})
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, inv)
@@ -160,7 +160,7 @@ func (h *InvoiceHandler) Void(c *gin.Context) {
 	vid, _ := venueID(c)
 	inv, err := h.invoices.Void(c.Request.Context(), vid, id)
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, inv)
@@ -200,7 +200,7 @@ func (h *InvoiceHandler) Pay(c *gin.Context) {
 		IdempotencyKey: req.IdempotencyKey, Reference: req.Reference, CreatedBy: &uid,
 	})
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, inv)
@@ -227,14 +227,16 @@ func (h *InvoiceHandler) Refund(c *gin.Context) {
 		return
 	}
 	var req refundRequest
-	_ = c.ShouldBindJSON(&req) // body optional
+	if !bindOptionalJSON(c, &req) {
+		return
+	}
 	vid, _ := venueID(c)
 	uid, _ := actorUserID(c)
 	inv, err := h.invoices.Refund(c.Request.Context(), vid, id, service.RefundInput{
 		AmountCents: req.AmountCents, Reason: req.Reason, CreatedBy: &uid,
 	})
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, inv)
@@ -260,10 +262,12 @@ func (h *InvoiceHandler) SendReceipt(c *gin.Context) {
 		return
 	}
 	var req sendReceiptRequest
-	_ = c.ShouldBindJSON(&req) // body optional
+	if !bindOptionalJSON(c, &req) {
+		return
+	}
 	vid, _ := venueID(c)
 	if err := h.invoices.SendReceipt(c.Request.Context(), vid, id, req.Email); err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	response.OK(c, gin.H{"sent": true})
@@ -285,7 +289,7 @@ func (h *InvoiceHandler) DownloadReceipt(c *gin.Context) {
 	vid, _ := venueID(c)
 	pdf, filename, err := h.invoices.RenderReceipt(c.Request.Context(), vid, id)
 	if err != nil {
-		respondError(c, err)
+		respondWithDetail(c, err)
 		return
 	}
 	c.Header("Content-Disposition", "inline; filename=\""+filename+"\"")

@@ -12,10 +12,19 @@ import (
 )
 
 // MenuRepo is the Postgres implementation of repository.MenuRepository.
-type MenuRepo struct{ *Store }
+type MenuRepo struct {
+	*Store
+	imageURL func(string) string
+}
 
 // NewMenuRepo constructs a MenuRepo.
-func NewMenuRepo(s *Store) *MenuRepo { return &MenuRepo{s} }
+func NewMenuRepo(s *Store) *MenuRepo {
+	return &MenuRepo{Store: s, imageURL: func(saved string) string { return saved }}
+}
+
+// UseImageURLs sets how a saved image reference becomes the link clients load,
+// so every read (staff, guest, orders) returns the same one.
+func (r *MenuRepo) UseImageURLs(fn func(string) string) { r.imageURL = fn }
 
 var _ repository.MenuRepository = (*MenuRepo)(nil)
 
@@ -101,17 +110,22 @@ func (r *MenuRepo) SoftDeleteCategory(ctx context.Context, venueID, id uuid.UUID
 
 // --- items ---
 
-const itemCols = `id, venue_id, category_id, station_id, name, description, price_cents, currency,
-	available, dietary_tags, allergens, image_url, prep_minutes, sort_order, created_at, updated_at, deleted_at`
+// A soft-deleted station reads as no station, so nothing routes work to it.
+const itemSelect = `SELECT i.id, i.venue_id, i.category_id, s.id, COALESCE(s.name, ''), i.name, i.description,
+	i.price_cents, i.currency, i.available, i.dietary_tags, i.allergens, i.image_url, i.prep_minutes, i.sort_order,
+	i.created_at, i.updated_at, i.deleted_at
+	FROM menu_items i
+	LEFT JOIN stations s ON s.id = i.station_id AND s.deleted_at IS NULL `
 
-func scanItem(s scanner) (*domain.MenuItem, error) {
+func (r *MenuRepo) scanItem(s scanner) (*domain.MenuItem, error) {
 	var i domain.MenuItem
-	err := s.Scan(&i.ID, &i.VenueID, &i.CategoryID, &i.StationID, &i.Name, &i.Description,
+	err := s.Scan(&i.ID, &i.VenueID, &i.CategoryID, &i.StationID, &i.StationName, &i.Name, &i.Description,
 		&i.PriceCents, &i.Currency, &i.Available, &i.DietaryTags, &i.Allergens, &i.ImageURL,
 		&i.PrepMinutes, &i.SortOrder, &i.CreatedAt, &i.UpdatedAt, &i.DeletedAt)
 	if err != nil {
 		return nil, err
 	}
+	i.ImageURL = r.imageURL(i.ImageURL)
 	return &i, nil
 }
 
@@ -126,8 +140,8 @@ func (r *MenuRepo) CreateItem(ctx context.Context, i *domain.MenuItem) error {
 }
 
 func (r *MenuRepo) GetItem(ctx context.Context, venueID, id uuid.UUID) (*domain.MenuItem, error) {
-	i, err := scanItem(r.q(ctx).QueryRow(ctx,
-		`SELECT `+itemCols+` FROM menu_items WHERE venue_id=$1 AND id=$2 AND deleted_at IS NULL`, venueID, id))
+	i, err := r.scanItem(r.q(ctx).QueryRow(ctx,
+		itemSelect+`WHERE i.venue_id=$1 AND i.id=$2 AND i.deleted_at IS NULL`, venueID, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, domain.ErrNotFound
@@ -139,15 +153,15 @@ func (r *MenuRepo) GetItem(ctx context.Context, venueID, id uuid.UUID) (*domain.
 
 func (r *MenuRepo) ListItems(ctx context.Context, venueID uuid.UUID) ([]domain.MenuItem, error) {
 	rows, err := r.q(ctx).Query(ctx,
-		`SELECT `+itemCols+` FROM menu_items WHERE venue_id=$1 AND deleted_at IS NULL
-		 ORDER BY category_id, sort_order, name`, venueID)
+		itemSelect+`WHERE i.venue_id=$1 AND i.deleted_at IS NULL
+		 ORDER BY i.category_id, i.sort_order, i.name`, venueID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []domain.MenuItem{}
 	for rows.Next() {
-		i, err := scanItem(rows)
+		i, err := r.scanItem(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -183,6 +197,27 @@ func (r *MenuRepo) SoftDeleteItem(ctx context.Context, venueID, id uuid.UUID) er
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func (r *MenuRepo) SetItemAvailable(ctx context.Context, venueID, id uuid.UUID, available bool) error {
+	ct, err := r.q(ctx).Exec(ctx,
+		`UPDATE menu_items SET available=$3, updated_at=now()
+		 WHERE venue_id=$1 AND id=$2 AND deleted_at IS NULL`, venueID, id, available)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *MenuRepo) CountItemsInCategory(ctx context.Context, venueID, categoryID uuid.UUID) (int, error) {
+	var n int
+	err := r.q(ctx).QueryRow(ctx,
+		`SELECT count(*) FROM menu_items WHERE venue_id=$1 AND category_id=$2 AND deleted_at IS NULL`,
+		venueID, categoryID).Scan(&n)
+	return n, err
 }
 
 // --- variants ---
@@ -328,7 +363,7 @@ func (r *MenuRepo) LiveMenu(ctx context.Context, venueID uuid.UUID) ([]domain.Me
 
 	// Available items in active categories.
 	itemRows, err := r.q(ctx).Query(ctx, `
-		SELECT i.id, i.venue_id, i.category_id, i.station_id, i.name, i.description, i.price_cents, i.currency,
+		SELECT i.id, i.venue_id, i.category_id, i.station_id, '', i.name, i.description, i.price_cents, i.currency,
 			i.available, i.dietary_tags, i.allergens, i.image_url, i.prep_minutes, i.sort_order, i.created_at, i.updated_at, i.deleted_at
 		FROM menu_items i
 		JOIN menu_categories c ON c.id = i.category_id
@@ -341,7 +376,7 @@ func (r *MenuRepo) LiveMenu(ctx context.Context, venueID uuid.UUID) ([]domain.Me
 	defer itemRows.Close()
 	var items []*domain.MenuItem
 	for itemRows.Next() {
-		it, err := scanItem(itemRows)
+		it, err := r.scanItem(itemRows)
 		if err != nil {
 			return nil, err
 		}

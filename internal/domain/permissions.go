@@ -45,6 +45,9 @@ const (
 
 	PermAuditView = "audit.view"
 
+	PermShiftsView   = "shifts.view"
+	PermShiftsManage = "shifts.manage"
+
 	PermSubscriptionManage = "subscription.manage"
 )
 
@@ -79,6 +82,8 @@ var PermissionCatalog = map[string]string{
 	PermNotificationsView:  "View notifications",
 	PermNotificationsSend:  "Send notifications",
 	PermAuditView:          "View the audit trail",
+	PermShiftsView:         "View the shift roster and who worked",
+	PermShiftsManage:       "Create shifts and assign staff to them",
 	PermSubscriptionManage: "Manage subscription and billing",
 }
 
@@ -119,6 +124,7 @@ var DefaultRoles = []DefaultRole{
 			PermReviewsView, PermReviewsRespond,
 			PermLoyaltyView, PermLoyaltyConfigure, PermReportsView,
 			PermNotificationsView, PermNotificationsSend, PermAuditView,
+			PermShiftsView, PermShiftsManage,
 		},
 	},
 	{

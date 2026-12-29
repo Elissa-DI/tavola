@@ -56,6 +56,12 @@ type Broadcaster interface {
 	Broadcast(userID uuid.UUID, payload []byte)
 }
 
+// Pusher sends an in-app notification to its owner's phones as well. It must not
+// block: it is called while the change that caused the notification is handled.
+type Pusher interface {
+	Push(item domain.InAppNotification)
+}
+
 // wsFrame is the envelope pushed over the real-time channel.
 type wsFrame struct {
 	Type string                    `json:"type"`
@@ -70,6 +76,7 @@ type Dispatcher struct {
 	smsSender   sms.Sender
 	repo        repository.NotificationRepository
 	broadcaster Broadcaster
+	pusher      Pusher
 }
 
 // NewDispatcher constructs a Dispatcher. Any sender may be nil to disable that
@@ -82,6 +89,9 @@ func NewDispatcher(e email.Sender, s sms.Sender, repo repository.NotificationRep
 // pushed live to connected users. Optional and fail-soft: with none set (or a
 // nil hub), notifications are still persisted. Called once at startup.
 func (d *Dispatcher) SetBroadcaster(b Broadcaster) { d.broadcaster = b }
+
+// SetPusher wires push notifications to phones. Optional. Called once at startup.
+func (d *Dispatcher) SetPusher(p Pusher) { d.pusher = p }
 
 var _ Notifier = (*Dispatcher)(nil)
 
@@ -164,16 +174,21 @@ func (d *Dispatcher) send(ctx context.Context, ch domain.NotificationChannel, re
 			NotificationID: &rec.ID,
 			VenueID:        *req.VenueID,
 			UserID:         *req.UserID,
+			Kind:           req.Template,
 			Title:          req.Subject,
 			Body:           req.Body,
 			WebLink:        req.WebLink,
 			MobileLink:     req.MobileLink,
+			Metadata:       req.Metadata,
 			CreatedAt:      time.Now().UTC(),
 		}
 		if err := d.repo.InsertInApp(ctx, item); err != nil {
 			return err
 		}
 		d.broadcast(item)
+		if d.pusher != nil {
+			d.pusher.Push(*item)
+		}
 		return nil
 	default:
 		return errUnknownChannel

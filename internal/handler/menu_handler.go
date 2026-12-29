@@ -129,13 +129,13 @@ func (h *MenuHandler) DeleteCategory(c *gin.Context) {
 
 type variantRequest struct {
 	Name       string `json:"name" validate:"required,max=120"`
-	PriceCents int64  `json:"price_cents"`
+	PriceCents int64  `json:"price_cents" validate:"min=0"`
 	SortOrder  int    `json:"sort_order"`
 }
 
 type modifierRequest struct {
 	Name       string `json:"name" validate:"required,max=120"`
-	PriceCents int64  `json:"price_cents"`
+	PriceCents int64  `json:"price_cents" validate:"min=0"`
 	SortOrder  int    `json:"sort_order"`
 }
 
@@ -145,7 +145,7 @@ type modifierGroupRequest struct {
 	MaxSelect int               `json:"max_select"`
 	Required  bool              `json:"required"`
 	SortOrder int               `json:"sort_order"`
-	Modifiers []modifierRequest `json:"modifiers"`
+	Modifiers []modifierRequest `json:"modifiers" validate:"dive"`
 }
 
 type itemRequest struct {
@@ -153,16 +153,16 @@ type itemRequest struct {
 	StationID      string                 `json:"station_id" validate:"omitempty,uuid"`
 	Name           string                 `json:"name" validate:"required,max=160"`
 	Description    string                 `json:"description" validate:"max=2000"`
-	PriceCents     int64                  `json:"price_cents"`
+	PriceCents     int64                  `json:"price_cents" validate:"min=0"`
 	Currency       string                 `json:"currency" validate:"omitempty,len=3"`
 	Available      *bool                  `json:"available"`
-	DietaryTags    []string               `json:"dietary_tags"`
-	Allergens      []string               `json:"allergens"`
-	ImageURL       string                 `json:"image_url" validate:"omitempty,url"`
+	DietaryTags    []string               `json:"dietary_tags" validate:"max=30,dive,max=60"`
+	Allergens      []string               `json:"allergens" validate:"max=30,dive,max=60"`
+	ImageURL       string                 `json:"image_url" validate:"max=2048"`
 	PrepMinutes    int                    `json:"prep_minutes" validate:"min=0"`
 	SortOrder      int                    `json:"sort_order"`
-	Variants       []variantRequest       `json:"variants"`
-	ModifierGroups []modifierGroupRequest `json:"modifier_groups"`
+	Variants       []variantRequest       `json:"variants" validate:"dive"`
+	ModifierGroups []modifierGroupRequest `json:"modifier_groups" validate:"dive"`
 }
 
 func (r itemRequest) toInput() service.ItemInput {
@@ -279,6 +279,38 @@ func (h *MenuHandler) UpdateItem(c *gin.Context) {
 	}
 	vid, _ := venueID(c)
 	item, err := h.menu.UpdateItem(c.Request.Context(), vid, id, req.toInput())
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response.OK(c, item)
+}
+
+type itemAvailabilityRequest struct {
+	Available *bool `json:"available" validate:"required"`
+}
+
+// SetItemAvailability shows or hides a dish, leaving the rest of it untouched.
+// @Summary  Set a menu item's availability
+// @Tags     menu
+// @Accept   json
+// @Produce  json
+// @Security BearerAuth
+// @Param    id path string true "item id"
+// @Param    body body itemAvailabilityRequest true "availability"
+// @Success  200 {object} response.Response
+// @Router   /menu/items/{id}/availability [patch]
+func (h *MenuHandler) SetItemAvailability(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	var req itemAvailabilityRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	vid, _ := venueID(c)
+	item, err := h.menu.SetItemAvailable(c.Request.Context(), vid, id, *req.Available)
 	if err != nil {
 		respondError(c, err)
 		return

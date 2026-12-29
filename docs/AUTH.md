@@ -10,6 +10,9 @@ honour. Interactive API docs are at `/swagger/index.html`.
 | **Platform super-admin** | Tavola staff | `POST /api/v1/platform/auth/login` (email + password) | platform-scoped JWT (`plat: true`, no venue) |
 | **Venue user** | owner + staff of one venue | `POST /api/v1/auth/login` (venue_slug + email + password) | venue-scoped JWT (roles + permissions baked in) |
 
+The two planes never mix: a venue token gets **401** on every `/platform` route
+and a platform token gets **401** on every venue route.
+
 There is **no public self-registration**. A platform admin creates venues; each
 venue's owner creates staff.
 
@@ -39,14 +42,28 @@ mailing a temporary password.
    `AUTH_TEMP_PASSWORD_GRACE` (default 72h), a reminder is emailed + posted
    in-app daily.
 
+### Platform admins
+
+An admin invites another with `POST /platform/admins` (name + email). The new
+admin gets a link to `APP_BASE_URL/admin/set-password?token=...` (same lifetime
+as an owner's invitation) and `POST /platform/auth/set-password` consumes it. No
+password is ever shown or emailed. Asking for a new link cancels earlier ones.
+
+Admins can suspend, sign out, unlock and delete each other, never themselves, and
+the last active admin cannot be suspended or deleted (**409**). An admin edits
+their own name at `PATCH /platform/auth/me` and manages their own sessions under
+`/platform/auth/sessions`. A wrong current password on the platform plane is a
+**422** as well.
+
 ### Emails
 
 All transactional emails share one reusable, formal HTML layout
 (`internal/email`): a branded header, a body you compose from small helpers
 (heading / paragraph / **button** — links render as buttons, not bare anchors),
 and a footer with support email, location and website. The header/footer are
-driven by `BRAND_*` / `SUPPORT_EMAIL` props from config — change them without
-touching code, and no per-email template files are needed.
+driven by `BRAND_*` / `SUPPORT_EMAIL` from config, and no per-email template files
+are needed. Brand name, tagline, website and support email can also be set in the
+console (Settings); a blank setting falls back to the config value.
 
 ## Password reset
 
@@ -84,7 +101,8 @@ Enrollment (Bearer token required):
   code. MFA stays **inactive** until confirmed.
 - `POST /auth/mfa/confirm` (code) — verifies the first code, activates MFA, and
   returns 10 one-time `recovery_codes`.
-- `DELETE /auth/mfa` (password) — disables MFA after re-authentication.
+- `DELETE /auth/mfa` (password) — disables MFA after re-authentication (see
+  [Re-authentication](#re-authentication)).
 - `POST /auth/mfa/recovery-codes` (password) — regenerates recovery codes.
 
 Login with MFA enabled is a two-step exchange (no partial session is held
@@ -124,14 +142,19 @@ provider-verified OAuth sign-in. The remaining case is covered by:
 - `POST /auth/verify-email/send` (Bearer) — emails a confirmation link
   (`APP_BASE_URL/verify-email?token=...`, valid 48h). No-op if already verified.
 - `POST /auth/verify-email` (token) — public; consumes the token and marks the
-  email verified.
+  email verified. The same endpoint confirms a changed address, and then answers
+  `{"message": "email changed", "email": "..."}`. A used or expired token is 401.
 
 ## Abuse protection — the frontend contract
 
 **Account lockout (server-enforced, no frontend work):** after
 `AUTH_MAX_FAILED_LOGINS` (default 5) consecutive failures an account is locked
 for `AUTH_LOCK_DURATION` (default 15m). Login then returns **429** with
-`account temporarily locked...`. A successful login resets the counter.
+`account temporarily locked...`. A complete login resets the counter; with MFA on,
+that means after the code. Wrong MFA codes and wrong passwords typed to confirm an
+account change count towards the same lock. Both numbers can be changed in the
+console (Settings), never below 3 failures or 1 minute, so a setting cannot switch
+the lockout off. Every API instance picks a change up within a minute.
 
 **Captcha gating (needs frontend):** failures are also counted per
 **IP + device fingerprint**. Once a client crosses `AUTH_CAPTCHA_AFTER` (default
@@ -157,17 +180,93 @@ All under `/api/v1`, Bearer token required:
 
 - `GET /auth/me` — current principal (ids, roles, permissions, must_change flag).
 - `POST /auth/change-password` — revokes every *other* session.
+- `GET /account/profile` — own user, venue, roles, `member_since`, `has_password`,
+  `pending_email`, linked `identities` and `is_last_owner`.
+- `PATCH /account/profile` — `{first_name, last_name}`; first name is required.
+- `POST /account/email` — `{new_email, password}`; starts an email change.
+- `DELETE /account/email` — cancels a pending one.
+- `POST /account/password-setup` — emails a set-password link to someone who has
+  only signed in with Google or Apple.
 - `GET /account/sessions` — list own sessions (current one flagged).
 - `DELETE /account/sessions/{id}` — revoke one (ownership checked).
 - `DELETE /account/sessions` — revoke all others ("log out everywhere else").
-- `DELETE /account` — soft-delete + revoke all sessions. **Full data erasure is
+- `DELETE /account` — `{password, code}`; soft-delete + revoke all sessions. `code`
+  (authenticator or recovery) is required when MFA is on. **Full data erasure is
   not implemented** yet — see [PERFECTIONISM_LEVEL_1.md](PERFECTIONISM_LEVEL_1.md).
+
+### Re-authentication
+
+Changing the password or email, turning MFA off, new recovery codes and deleting
+the account all ask for the password again. A refusal is **422**, never 401: a 401
+makes clients refresh the token and send the request again, which would count one
+mistake twice. `error.code` says what is wrong:
+
+| Code | Meaning |
+|---|---|
+| `wrong_password` | counts towards the account lock (429 once locked) |
+| `mfa_required` | MFA is on and no code was sent; not counted |
+| `mfa_invalid` | wrong or expired code; counted |
+| `password_not_set` | Google/Apple only: use `POST /account/password-setup` |
+| `last_owner` | the venue's only active owner cannot delete themselves |
+
+These routes are also limited to 10 calls a minute per user.
+
+### Changing the email
+
+The old address stays in use until the link sent to the new one
+(`/verify-email?token=...`, valid 24h) is opened. The old address is told when the
+change is asked for and again when it happens. Only the latest request counts, and
+changing the password cancels it.
+
+## What an admin can do to a venue's users
+
+Under `/platform/users/{id}`, all effective on the user's **next request**:
+
+| Action | Effect |
+|---|---|
+| Suspend | Sessions revoked, sign-in returns 403 until reactivated |
+| Lock (minutes) | Sessions revoked, sign-in returns 429 until it ends. Unlike the failed-login lockout, a password reset does not lift it |
+| Force logout | Every session revoked: access and refresh tokens both stop working |
+| Password link | Emails a set-password link |
+| Reset MFA | Turns two-step sign-in off, so the user can enrol again |
+| Delete / restore | Soft delete with sessions revoked; restore brings the account back |
+
+The last active Owner of a venue cannot be suspended, locked or deleted (**409**).
+
+## Suspended, closed and deleted venues
+
+Only an `active`, not deleted venue is open. Otherwise its staff sessions are
+revoked, sign-in returns **403** with a message naming the support email, and its
+public pages return **404**. Deleting a venue needs its name typed exactly and
+the admin's password. It records `deleted_at` and `purge_after` (30 days later);
+the venue can be restored until then. No purge job exists yet.
+
+## Audits
+
+The audit interceptor records every mutating request on both planes, plus
+sign-ins and failed sign-ins: who, venue, action, target type and id, status, IP
+and user agent. Request bodies, passwords and tokens are never recorded. Writes go
+through a bounded queue in the background, so they cannot slow or fail a request;
+if the queue overflows, the loss is logged.
+
+- Platform: `GET /platform/audits` (and `/stats`, `/actions`, `/export.csv`).
+- Venue: `GET /audits` (same paths, needs `audit.view`), limited to that venue.
+  Tavola admins appear there as "Tavola support", without email, IP or device.
+
+A failed sign-in has no actor: it names the account that was tried. A password
+sign-in still waiting for its MFA code is recorded as a successful sign-in, and
+an OAuth sign-in cannot be tied to a person.
 
 ## Token model
 
 - Access token (15m) carries `roles`, `perms`, `sid` (session id), `chg`
-  (must-change). Authorization is read from the token — no per-request DB lookup.
-  Permission/role changes take effect on the next refresh.
+  (must-change). Roles and permissions are read from the token. Each request also
+  checks that the session, the user and the venue are still allowed in.
+- When someone's roles or a role's permissions change, their sessions are marked
+  stale: the access token gets **401** until a refresh mints one with the new
+  permissions. The web app refreshes by itself, so the change applies on the next
+  action. An access token copied before that refresh keeps the old permissions
+  until it expires (15m at most).
 - Refresh token (7d) is rotated on every use and bound to a DB session. Replaying
   an already-rotated refresh token **revokes the session** (reuse detection).
 - Logout and password reset revoke sessions server-side, so access tokens stop

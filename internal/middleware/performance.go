@@ -5,6 +5,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/Elissa-DI/tavola/config"
+	"github.com/Elissa-DI/tavola/internal/domain"
 )
 
 // Deps are the runtime dependencies the middleware stack wires in. Any field
@@ -24,7 +25,13 @@ type Preset func(r *gin.Engine, cfg *config.Config, deps Deps) *SessionManager
 // applyBase wires the always-on P0 stack in the correct outer→inner order.
 func applyBase(r *gin.Engine, cfg *config.Config) {
 	r.Use(Recovery()) // must be outermost
-	r.Use(BodySizeLimit(cfg.Server.BodyLimit))
+	r.Use(BodySizeLimit(cfg.Server.BodyLimit, BodyLimitException{
+		Route: "/api/v1/uploads/images",
+		// Room for the multipart envelope, and for slightly oversized files to
+		// reach the handler and get its precise answer.
+		Limit:   domain.MaxImageBytes + 1<<20,
+		Message: "the image is larger than 5 MB",
+	}))
 	r.Use(SecurityHeaders())
 	r.Use(Logger())
 	r.Use(CORS(cfg))

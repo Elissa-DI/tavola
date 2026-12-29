@@ -2,27 +2,23 @@ package service
 
 import (
 	"context"
-	"strings"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 
 	"github.com/Elissa-DI/tavola/internal/domain"
-	"github.com/Elissa-DI/tavola/internal/notification"
 	"github.com/Elissa-DI/tavola/internal/repository"
 )
 
 // PublicMenuService serves the anonymous guest surface reached by scanning a
-// table's QR: the live menu, table resolution, and calling a waiter. Reads are
-// public; the one write (call-a-waiter) creates a staff-facing alert only.
+// table's QR: the live menu, table resolution, calling a waiter, and ordering
+// (see public_order_service.go). Nothing it returns names staff or exposes ids
+// beyond those of the dishes a guest can order.
 type PublicMenuService struct {
-	venues   repository.VenueRepository
-	menu     repository.MenuRepository
-	tables   repository.TableRepository
-	waiters  repository.WaiterRepository
-	calls    repository.WaiterCallRepository
-	notifier notification.Notifier
+	venues repository.VenueRepository
+	menu   repository.MenuRepository
+	tables repository.TableRepository
+	repo   repository.OrderRepository
+	orders *OrderService
 }
 
 // NewPublicMenuService constructs a PublicMenuService.
@@ -30,11 +26,10 @@ func NewPublicMenuService(
 	venues repository.VenueRepository,
 	menu repository.MenuRepository,
 	tables repository.TableRepository,
-	waiters repository.WaiterRepository,
-	calls repository.WaiterCallRepository,
-	notifier notification.Notifier,
+	repo repository.OrderRepository,
+	orders *OrderService,
 ) *PublicMenuService {
-	return &PublicMenuService{venues: venues, menu: menu, tables: tables, waiters: waiters, calls: calls, notifier: notifier}
+	return &PublicMenuService{venues: venues, menu: menu, tables: tables, repo: repo, orders: orders}
 }
 
 // activeVenue resolves a venue by slug and rejects suspended/closed ones so the
@@ -50,8 +45,51 @@ func (s *PublicMenuService) activeVenue(ctx context.Context, slug string) (*doma
 	return venue, nil
 }
 
+// activeTable resolves a scanned code. Unknown and switched-off tables look the same.
+func (s *PublicMenuService) activeTable(ctx context.Context, slug, code string) (*domain.Venue, *domain.Table, error) {
+	venue, err := s.activeVenue(ctx, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	t, err := s.tables.GetByPublicCode(ctx, venue.ID, code)
+	if err != nil || !t.Active {
+		return nil, nil, domain.ErrNotFound
+	}
+	return venue, t, nil
+}
+
+// PublicMenu is the guest's view of a live menu, without internal routing data.
+type PublicMenu struct {
+	VenueName  string           `json:"venue_name"`
+	Categories []PublicCategory `json:"categories"`
+}
+
+// PublicCategory is one section of the guest menu.
+type PublicCategory struct {
+	ID          uuid.UUID    `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Items       []PublicDish `json:"items"`
+}
+
+// PublicDish is one dish as a guest sees it.
+type PublicDish struct {
+	ID             uuid.UUID                  `json:"id"`
+	Name           string                     `json:"name"`
+	Description    string                     `json:"description"`
+	PriceCents     int64                      `json:"price_cents"`
+	Currency       string                     `json:"currency"`
+	DietaryTags    []string                   `json:"dietary_tags"`
+	Allergens      []string                   `json:"allergens"`
+	ImageURL       string                     `json:"image_url"`
+	PrepMinutes    int                        `json:"prep_minutes"`
+	Available      bool                       `json:"available"`
+	Variants       []domain.MenuVariant       `json:"variants,omitempty"`
+	ModifierGroups []domain.MenuModifierGroup `json:"modifier_groups,omitempty"`
+}
+
 // LiveMenu returns the public menu for a venue by slug.
-func (s *PublicMenuService) LiveMenu(ctx context.Context, slug string) (*domain.LiveMenu, error) {
+func (s *PublicMenuService) LiveMenu(ctx context.Context, slug string) (*PublicMenu, error) {
 	venue, err := s.activeVenue(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -60,7 +98,19 @@ func (s *PublicMenuService) LiveMenu(ctx context.Context, slug string) (*domain.
 	if err != nil {
 		return nil, err
 	}
-	return &domain.LiveMenu{VenueID: venue.ID, VenueName: venue.Name, Categories: cats}, nil
+	out := &PublicMenu{VenueName: venue.Name, Categories: make([]PublicCategory, 0, len(cats))}
+	for _, c := range cats {
+		view := PublicCategory{ID: c.ID, Name: c.Name, Description: c.Description, Items: make([]PublicDish, 0, len(c.Items))}
+		for _, i := range c.Items {
+			view.Items = append(view.Items, PublicDish{
+				ID: i.ID, Name: i.Name, Description: i.Description, PriceCents: i.PriceCents, Currency: i.Currency,
+				DietaryTags: i.DietaryTags, Allergens: i.Allergens, ImageURL: i.ImageURL, PrepMinutes: i.PrepMinutes,
+				Available: i.Available, Variants: i.Variants, ModifierGroups: i.ModifierGroups,
+			})
+		}
+		out.Categories = append(out.Categories, view)
+	}
+	return out, nil
 }
 
 // ResolvedTable is what a guest gets when scanning a table/room QR: enough to
@@ -76,16 +126,9 @@ type ResolvedTable struct {
 
 // ResolveTable maps a QR's venue slug + public code to a table/room.
 func (s *PublicMenuService) ResolveTable(ctx context.Context, slug, code string) (*ResolvedTable, error) {
-	venue, err := s.activeVenue(ctx, slug)
+	venue, t, err := s.activeTable(ctx, slug, code)
 	if err != nil {
 		return nil, err
-	}
-	t, err := s.tables.GetByPublicCode(ctx, venue.ID, code)
-	if err != nil {
-		return nil, domain.ErrNotFound
-	}
-	if !t.Active {
-		return nil, domain.ErrNotFound
 	}
 	return &ResolvedTable{
 		VenueSlug: venue.Slug, VenueName: venue.Name,
@@ -95,71 +138,24 @@ func (s *PublicMenuService) ResolveTable(ctx context.Context, slug, code string)
 
 // CallWaiterResult reports the outcome of a guest's call for a waiter.
 type CallWaiterResult struct {
-	CallID         uuid.UUID `json:"call_id"`
-	WaiterNotified bool      `json:"waiter_notified"` // false when nobody is on shift
-	Message        string    `json:"message"`
+	WaiterNotified bool   `json:"waiter_notified"` // false when nobody is on shift
+	Message        string `json:"message"`
 }
 
-// CallWaiter raises a staff alert from a scanned table: it records the call,
-// routes it through the distribution engine to the lightest-loaded available
-// waiter (if any), and notifies them in-app with the table label. Unauthenticated
-// — rate-limited at the edge — and it never exposes staff identities to the guest.
+// CallWaiter raises a staff alert from a scanned table. It is unauthenticated,
+// rate-limited at the edge, and never names the waiter to the guest.
 func (s *PublicMenuService) CallWaiter(ctx context.Context, slug, code, note string) (*CallWaiterResult, error) {
-	venue, err := s.activeVenue(ctx, slug)
+	venue, t, err := s.activeTable(ctx, slug, code)
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.tables.GetByPublicCode(ctx, venue.ID, code)
-	if err != nil || !t.Active {
-		return nil, domain.ErrNotFound
-	}
-
-	call := &domain.WaiterCall{
-		ID: uuid.New(), VenueID: venue.ID, TableID: &t.ID, TableLabel: t.Label,
-		Note: strings.TrimSpace(note), Status: domain.CallPending, CreatedAt: time.Now().UTC(),
-	}
-	// Route to the lightest-loaded available waiter (best-effort).
-	if w, derr := s.waiters.LeastLoadedAvailable(ctx, venue.ID); derr == nil && w != nil {
-		call.WaiterID = w
-	}
-	if err := s.calls.Create(ctx, call); err != nil {
+	sent, err := s.orders.RaiseCall(ctx, venue.ID, t, note)
+	if err != nil {
 		return nil, err
 	}
-
-	res := &CallWaiterResult{CallID: call.ID}
-	if call.WaiterID != nil {
-		s.notifyWaiterCall(ctx, venue.ID, *call.WaiterID, t.Label, call.Note)
-		res.WaiterNotified = true
+	res := &CallWaiterResult{WaiterNotified: sent, Message: "Your request has been received; a waiter will be with you shortly."}
+	if sent {
 		res.Message = "A waiter has been notified and will be with you shortly."
-	} else {
-		res.Message = "Your request has been received; a waiter will be with you shortly."
 	}
 	return res, nil
-}
-
-func (s *PublicMenuService) notifyWaiterCall(ctx context.Context, venueID, waiterID uuid.UUID, tableLabel, note string) {
-	if s.notifier == nil {
-		return
-	}
-	vid := venueID
-	uid := waiterID
-	// Route the waiter to the call-management screen in the staff web app.
-	// Recipient is staff, so no client mobile deep link.
-	webLink := "/calls"
-	body := "Table " + tableLabel + " is asking for a waiter."
-	if note != "" {
-		body = "Table " + tableLabel + ": " + note
-	}
-	if err := s.notifier.Notify(ctx, notification.Request{
-		VenueID:  &vid,
-		UserID:   &uid,
-		Channels: []domain.NotificationChannel{domain.ChannelInApp},
-		Subject:  "A guest is requesting a waiter",
-		Body:     body,
-		Template: "waiter_call",
-		WebLink:  &webLink,
-		Metadata: map[string]any{"table_label": tableLabel},
-	}); err != nil {
-		log.Warn().Err(err).Str("waiter", waiterID.String()).Msg("waiter-call notification failed")
-	}
 }
